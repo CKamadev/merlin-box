@@ -270,6 +270,49 @@ def parse_trojan(uri: str) -> Dict[str, Any] | None:
         return None
 
 
+def parse_anytls(uri: str) -> Dict[str, Any] | None:
+    """解析 anytls:// URI 并转换为 sing-box AnyTLS outbound。"""
+    try:
+        # AnyTLS 的认证密码位于 URI userinfo（password@server）中。
+        parsed = urlparse(uri)
+        server = parsed.hostname
+        if not server:
+            print_warning(f"跳过无法解析的 AnyTLS URI: {uri}")
+            return None
+
+        if is_local_ip(server):
+            print_warning(f"跳过本地 IP 节点: {server} ({server})")
+            return None
+
+        port = parsed.port or 443
+        password = unquote(parsed.username or "")
+        if not password:
+            print_warning(f"跳过缺少认证密码的 AnyTLS URI: {uri}")
+            return None
+
+        name = unquote(parsed.fragment) if parsed.fragment else f"anytls-{server}"
+        query = parse_qs(parsed.query)
+        sni = query.get("sni", [server])[0]
+        insecure_value = query.get("insecure", ["0"])[0].strip().lower()
+        insecure = insecure_value in ("1", "true", "yes", "on")
+
+        return {
+            "type": "anytls",
+            "tag": name,
+            "server": server,
+            "server_port": port,
+            "password": password,
+            "tls": {
+                "enabled": True,
+                "server_name": sni,
+                "insecure": insecure,
+            },
+        }
+    except (TypeError, ValueError):
+        print_warning(f"跳过无法解析的 AnyTLS URI: {uri}")
+        return None
+
+
 def parse_vless(uri: str) -> Dict[str, Any] | None:
     """解析 vless://（基础支持）"""
     try:
@@ -349,6 +392,8 @@ def parse_uri(uri: str) -> Dict[str, Any] | None:
         return parse_vmess(uri)
     elif uri.startswith("trojan://"):
         return parse_trojan(uri)
+    elif uri.startswith("anytls://"):
+        return parse_anytls(uri)
     elif uri.startswith("vless://"):
         return parse_vless(uri)
 
@@ -412,6 +457,22 @@ def parse_clash_yaml(content: str) -> List[Dict[str, Any]]:
                     "server_name": p.get("sni") or server
                 }
             })
+        elif t == "anytls":
+            insecure = p.get("skip-cert-verify", p.get("insecure", False))
+            if isinstance(insecure, str):
+                insecure = insecure.strip().lower() in ("1", "true", "yes", "on")
+            outbounds.append({
+                "type": "anytls",
+                "tag": tag,
+                "server": server,
+                "server_port": p["port"],
+                "password": p["password"],
+                "tls": {
+                    "enabled": True,
+                    "server_name": p.get("sni") or p.get("servername") or server,
+                    "insecure": bool(insecure),
+                },
+            })
         elif t == "vless":
             ob = {
                 "type": "vless",
@@ -445,6 +506,36 @@ def build_singbox_config(outbounds: List[Dict[str, Any]]) -> Dict[str, Any]:
 
     tags = [ob["tag"] for ob in outbounds]
 
+    # 代理服务器通常使用域名。启动 smartdns 后路由器的系统解析器会
+    # 指向本机 53 端口，容易造成 AnyTLS/其它代理出站的 DNS 启动环路。
+    # 在生成配置时预解析服务器并写入 hosts，作为稳定的启动引导解析。
+    predefined: Dict[str, str] = {}
+    for outbound in outbounds:
+        server = str(outbound.get("server", "")).strip()
+        if not server:
+            continue
+        try:
+            ipaddress.ip_address(server.strip("[]"))
+            continue
+        except ValueError:
+            pass
+
+        try:
+            infos = socket.getaddrinfo(server, None, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            infos = []
+        for info in infos:
+            address = info[4][0]
+            try:
+                if ipaddress.ip_address(address).is_global:
+                    predefined[server] = address
+                    break
+            except ValueError:
+                continue
+
+        if server in predefined:
+            outbound.setdefault("domain_resolver", {"server": "hosts-dns"})
+
     config = {
         "log": {
             "disabled": True,
@@ -457,7 +548,7 @@ def build_singbox_config(outbounds: List[Dict[str, Any]]) -> Dict[str, Any]:
                 {
                     "type": "hosts",
                     "tag": "hosts-dns",
-                    "predefined": {}
+                    "predefined": predefined
                 }
             ]
         },
@@ -466,19 +557,19 @@ def build_singbox_config(outbounds: List[Dict[str, Any]]) -> Dict[str, Any]:
                 "type": "socks",
                 "tag": "socks-in",
                 "listen": "::",
-                "listen_port": 65001
+                "listen_port": 65101
             },
             {
                 "type": "tproxy",
                 "tag": "tproxy-in",
                 "listen": "::",
-                "listen_port": 65002
+                "listen_port": 65102
             },
             {
                 "type": "redirect",
                 "tag": "redirect-in",
                 "listen": "::",
-                "listen_port": 65003
+                "listen_port": 65103
             }
         ],
         "outbounds": outbounds,

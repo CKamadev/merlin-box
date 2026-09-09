@@ -26,7 +26,6 @@ import WireguardForm from "./WireguardForm";
 import Hysteria2Form from "./Hysteria2Form";
 import TuicForm from "./TuicForm";
 import AnytlsForm from "./AnytlsForm";
-import SnellForm from "./SnellForm";
 
 /**
  * AddNodeDialog 添加节点弹窗，包含各种节点的输入框， tab 切换，节点类型选择，节点参数输入等，
@@ -47,12 +46,8 @@ class AddNodeDialog extends DialogBase {
         super(props);
         this.#props = props;
         this.#config = props.config || {};
-        let current = "naive";
-        if (this.#config.data) {
-            current = this.#config.data.type || "naive";
-        }
         this.state = Object.assign(this.state, {
-            current: current //当前选中的节点类型
+            current: "naive" //当前选中的节点类型
         });
     }
 
@@ -77,19 +72,14 @@ class AddNodeDialog extends DialogBase {
         //console.log("提交数据:", data);
         const jsonData = JSON.stringify(data);
         this.$http.sendPost({
-            url: this.$config.apis.comm_saveNode,
+            url: this.$config.apis.comm_addNode,
             data: {
-                action: this.#config.data ? "edit" : "add",
                 type: data.type,
                 data: jsonData
             },
             success: () => {
                 let result = false;
-                if (this.#config.data && this.#config.data.is_default) {
-                    this.$helper.warning("节点保存成功，重启后生效。");
-                } else {
-                    this.$helper.success("节点保存成功。");
-                }
+                this.$helper.success("节点添加成功。");
                 if (this.#config.onOk) {
                     result = this.#config.onOk();
                 }
@@ -152,20 +142,11 @@ class AddNodeDialog extends DialogBase {
                     this.#form = obj;
                 }}/>;
                 break;
-            case "snell":
-                content = <SnellForm config={this.#config} onRef={(obj) => {
-                    this.#form = obj;
-                }}/>;
-                break;
         }
         return <div className="ns-layer add-node-layer">
             <div className={`nlc ${this.state.show ? 'show' : ''}`}>
                 <div className="nlc-inner">
-                    <div className="title">
-                        {
-                            this.#config.data ? '编辑节点' : '添加节点'
-                        }
-                    </div>
+                    <div className="title">添加节点</div>
                     <div className="tab-group">
                         <div className="tab-bar">
                             <a href="javascript:void(0);" className={this.state.current === "naive" ? "active" : ""} onClick={() =>
@@ -195,9 +176,6 @@ class AddNodeDialog extends DialogBase {
                             <a href="javascript:void(0);" className={this.state.current === "anytls" ? "active" : ""} onClick={() =>
                                 this.setState({current: "anytls"})
                             }>Anytls</a>
-                            <a href="javascript:void(0);" className={this.state.current === "snell" ? "active" : ""} onClick={() =>
-                                this.setState({current: "snell"})
-                            }>Snell</a>
                         </div>
                         <div className="tab-content">
                             {

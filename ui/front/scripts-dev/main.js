@@ -82,6 +82,26 @@ function loadPage(helper, action) {
     helper.loadPage(controller, action, "", 0);
 }
 
+// The Software Center wrapper opens the UI with ?embedded=1.  In that mode
+// the wrapper itself is the trusted entry point, so skip the standalone
+// merlin-box login screen and load the main page immediately.  API requests
+// keep carrying the same marker (see utils/Http.js), where the server applies
+// the matching LAN-scoped embedded authorization rule.
+function isEmbeddedEntry() {
+    try {
+        return new URLSearchParams(window.location.search).get("embedded") === "1";
+    } catch (e) {
+        return window.location.search.indexOf("embedded=1") !== -1;
+    }
+}
+
+// Apply the remembered visual theme before React mounts so the router page
+// does not flash dark surfaces while the first screen is being assembled.
+function applyStoredTheme() {
+    const savedTheme = storage.get("theme");
+    document.documentElement.setAttribute("data-theme", savedTheme === "light" ? "light" : "dark");
+}
+
 /**
  * 主函数
  */
@@ -109,6 +129,15 @@ function main() {
     let http = new Http();
     window.$http = http;
     React.Component.prototype.$http = http;
+
+    applyStoredTheme();
+
+    if (isEmbeddedEntry()) {
+        window.httpOk = true;
+        window.loggedIn = true;
+        loadPage(helper, "main");
+        return;
+    }
 
     //全局初始化
     http.sendPost({

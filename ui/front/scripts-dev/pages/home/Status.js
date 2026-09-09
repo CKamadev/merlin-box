@@ -22,17 +22,28 @@
  */
 class Status extends React.Component {
 
-    //定义一个刷新状态的的定时器
-    #statusTimer = null;
+    //定义一个setTimeout的定时器
+    #timer = null;
 
-    //定义一个刷新延时的定时器
-    #delayTimer = null;
-
-    //WebSocket 实例
+    //新版上游实现的实时日志通道；失败时回退到旧的 service_log 轮询。
     #ws = null;
+    #wsReconnectTimer = null;
+    #mounted = false;
 
-    //日志变量（传给弹层的 getter 用）
+    //定义一个获取日志的定时器
+    #getLogTimer = null;
+
+    //操作完成后自动关闭日志弹窗的定时器
+    #logCloseTimer = null;
+
+    //定义一个日志变量
     #log = "";
+
+    //当前操作的完成标记，用于 WebSocket 模式下自动关闭弹窗。
+    #completionMarkers = [];
+
+    //定义一个日志计数器
+    #logCount = 0;
 
     /**
      * 构造方法
@@ -53,8 +64,8 @@ class Status extends React.Component {
      * 第一次挂载后
      */
     componentDidMount() {
+        this.#mounted = true;
         this.#refreshStatus();
-        this.#refreshDelay();
         this.#connectWS();
     }
 
@@ -62,85 +73,89 @@ class Status extends React.Component {
      * 组件卸载
      */
     componentWillUnmount() {
-        this.#clearTimer();
+        this.#mounted = false;
+        this.#stopTimer();
+        this.#stopOperationLogPolling();
         this.#closeWS();
     }
 
     /**
-     * 建立 WebSocket 连接
+     * 建立 WebSocket 日志连接。软件中心嵌入页携带 embedded 标记时，
+     * 后端会沿用嵌入会话；普通页面则把登录 token 放进握手 query。
      */
     #connectWS() {
+        if (!this.#mounted || (this.#ws && this.#ws.readyState <= 1)) return;
+
         const token = this.$storage.get(this.$storage.keys.token) || '';
+        const params = [];
+        if (token) params.push(`token=${encodeURIComponent(token)}`);
+        try {
+            if (new URLSearchParams(location.search).get("embedded") === "1") {
+                params.push("embedded=1");
+            }
+        } catch (e) {
+            if (location.search.indexOf("embedded=1") !== -1) params.push("embedded=1");
+        }
         const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
-        const url = `${protocol}://${location.host}/api/ws/log?token=${encodeURIComponent(token)}`;
-        const ws = new WebSocket(url);
+        const query = params.length > 0 ? `?${params.join("&")}` : "";
+        const ws = new WebSocket(`${protocol}://${location.host}/api/ws/log${query}`);
 
         ws.onmessage = (event) => {
-            const line = (event.data || "")
+            const raw = event.data || "";
+            const line = String(raw)
                 .replace(/\x1b\[[0-9;]*m/g, "")
                 .replace(/\r\n|\r|\n/g, "<br/>");
             this.#log += line;
+            // 与后端 ServiceLog 的上限保持一致，避免长时间打开主页时
+            // 浏览器端也持续保留所有历史输出。
+            if (this.#log.length > 96 * 1024) {
+                this.#log = this.#log.slice(-96 * 1024);
+            }
+            if (this.#completionMarkers.some((marker) => String(raw).includes(marker) || this.#log.includes(marker))) {
+                this.#scheduleLogClose();
+            }
         };
 
-        ws.onerror = (e) => {
-            console.error("WebSocket error:", e);
+        ws.onerror = () => {
+            // 连接失败时不阻塞代理操作；showOperationLog 会启用兼容轮询。
+            if (this.#completionMarkers.length > 0) this.#getLog(this.#completionMarkers, false);
         };
-        ws.onclose = (e) => {
-            console.log("WebSocket closed:", e);
-        };
-        ws.onopen = (e) => {
-            console.log("WebSocket connected:", e);
+        ws.onclose = () => {
+            if (this.#ws === ws) this.#ws = null;
+            if (this.#mounted && !this.#wsReconnectTimer) {
+                this.#wsReconnectTimer = setTimeout(() => {
+                    this.#wsReconnectTimer = null;
+                    this.#connectWS();
+                }, 5000);
+            }
         };
         this.#ws = ws;
     }
 
-    /**
-     * 关闭 WebSocket 连接
-     */
+    /** 关闭 WebSocket 连接及重连定时器。 */
     #closeWS() {
+        if (this.#wsReconnectTimer) {
+            clearTimeout(this.#wsReconnectTimer);
+            this.#wsReconnectTimer = null;
+        }
         if (this.#ws) {
             this.#ws.close();
             this.#ws = null;
         }
     }
 
+    #isWebSocketOpen() {
+        return this.#ws && this.#ws.readyState === WebSocket.OPEN;
+    }
+
     /**
      * 启动定时器
      */
-    #delayRefreshStatus() {
-        clearTimeout(this.#statusTimer)
-        this.#statusTimer = setTimeout(() => {
+    #startTimer() {
+        this.#timer = setTimeout(() => {
             // 定时器逻辑
             this.#refreshStatus();
         }, 2000);
-    }
-
-    /**
-     * 启动定时器
-     */
-    #delayRefreshDelay() {
-        clearTimeout(this.#delayTimer)
-        this.#delayTimer = setTimeout(() => {
-            // 定时器逻辑
-            this.#refreshDelay();
-        }, 2000);
-    }
-
-    /**
-     * 刷新延时
-     */
-    #refreshDelay() {
-        this.$http.sendPost({
-            url: this.$config.apis.comm_delay,
-            success: (status) => {
-                this.setState({
-                    domesticDelay: status.domesticDelay,
-                    internationalDelay: status.internationalDelay
-                });
-                // 重新启动定时器
-                this.#delayRefreshDelay();
-            }
-        });
     }
 
     /**
@@ -154,10 +169,12 @@ class Status extends React.Component {
                 this.setState({
                     status: status.status,
                     runningTime: this.$helper.formatDuration(status.duration),
-                    workingDir: status.workingDir
+                    workingDir: status.workingDir,
+                    domesticDelay: status.domesticDelay,
+                    internationalDelay: status.internationalDelay
                 });
                 // 重新启动定时器
-                this.#delayRefreshStatus();
+                this.#startTimer();
             }
         });
     }
@@ -165,34 +182,60 @@ class Status extends React.Component {
     /**
      * 停止定时器
      */
-    #clearTimer() {
-        if (this.#statusTimer) {
-            clearTimeout(this.#statusTimer);
-            this.#statusTimer = null;
-        }
-        if (this.#delayTimer) {
-            clearTimeout(this.#delayTimer);
-            this.#delayTimer = null;
+    #stopTimer() {
+        if (this.#timer) {
+            clearTimeout(this.#timer);
+            this.#timer = null;
         }
     }
 
     /**
-     * 执行操作并展示日志弹层
-     * @param {string} apiUrl  后台接口
-     * @param {string} title   弹层标题
+     * 停止操作日志轮询并取消自动关闭计时。
      */
-    #runAction(apiUrl, title) {
-        this.#log = "";
-        this.$http.sendPost({
-            url: apiUrl,
-            success: () => {
-                this.$helper.showLogLayer({
-                    title,
-                    okText: "关闭",
-                    onOk: () => {
-                    },
-                    content: () => this.#log
-                });
+    #stopOperationLogPolling() {
+        if (this.#getLogTimer) {
+            clearInterval(this.#getLogTimer);
+            this.#getLogTimer = null;
+        }
+        if (this.#logCloseTimer) {
+            clearTimeout(this.#logCloseTimer);
+            this.#logCloseTimer = null;
+        }
+        this.#completionMarkers = [];
+    }
+
+    /**
+     * 操作日志稳定或出现完成标记后，延迟 3 秒关闭日志弹窗。
+     */
+    #scheduleLogClose() {
+        if (this.#logCloseTimer) return;
+        this.#logCloseTimer = setTimeout(() => {
+            this.#logCloseTimer = null;
+            this.#stopOperationLogPolling();
+            this.$helper.closeLayer(null, true);
+        }, 3000);
+    }
+
+    /**
+     * 显示启动/停止/重启日志，并在脚本完成后自动关闭。
+     * @param {string} title
+     * @param {string[]} completionMarkers
+     */
+    #showOperationLog(title, completionMarkers) {
+        this.#completionMarkers = completionMarkers || [];
+        if (!this.#isWebSocketOpen()) {
+            this.#getLog(this.#completionMarkers);
+        } else if (this.#completionMarkers.some((marker) => this.#log.includes(marker))) {
+            this.#scheduleLogClose();
+        }
+        this.$helper.showLogLayer({
+            title,
+            okText: "关闭",
+            onOk: () => {
+                this.#stopOperationLogPolling();
+            },
+            content: () => {
+                return this.#log;
             }
         });
     }
@@ -201,82 +244,80 @@ class Status extends React.Component {
      * 停止代理
      */
     #stop() {
-        this.#runAction(this.$config.apis.comm_stop, "正在停止代理");
+        this.#stopOperationLogPolling();
+        this.$http.sendPost({
+            url: this.$config.apis.comm_stop,
+            success: () => {
+                //this.$helper.success("代理已停止");
+                this.#showOperationLog("正在停止代理", ["merlin-box stopped", "[error] 执行 stop 失败"]);
+            }
+        });
     }
 
     /**
      * 启动代理
      */
     #start() {
-        this.#runAction(this.$config.apis.comm_start, "正在启动代理");
+        this.#stopOperationLogPolling();
+        this.$http.sendPost({
+            url: this.$config.apis.comm_start,
+            success: () => {
+                //this.$helper.success("代理已启动");
+                this.#showOperationLog("正在启动代理", ["merlin-box complete", "[error] 执行 start 失败"]);
+            }
+        });
     }
 
     /**
      * 重启代理
      */
     #restart() {
-        this.#runAction(this.$config.apis.comm_restart, "正在重启代理");
-    }
-
-    /**
-     * 重启WEB UI服务
-     */
-    #restartUI() {
-        let seconds = 5;
-        this.$helper.showLoading(true, `正在重启WEB UI服务 ${seconds}`);
+        this.#stopOperationLogPolling();
         this.$http.sendPost({
-            url: this.$config.apis.comm_restartUI,
+            url: this.$config.apis.comm_restart,
             success: () => {
-                //5秒后刷新页面
-                const m = setInterval(() => {
-                    //location.reload();
-                    seconds--;
-                    $(".custom-loading .loading-text").html(`正在重启WEB UI服务 ${seconds}`);
-                    if (seconds <= 0) {
-                        location.reload();
-                        clearInterval(m);
+                //this.$helper.success("代理已重启");
+                this.#showOperationLog("正在重启代理", ["merlin-box complete", "[error] 执行 restart 失败"]);
+            }
+        });
+    }
+
+    /**
+     * 获取日志
+     */
+    #getLog(completionMarkers = [], resetLog = true) {
+        this.#logCount = 0;
+        if (resetLog) this.#log = "";
+        if (this.#getLogTimer) {
+            clearInterval(this.#getLogTimer);
+            this.#getLogTimer = null;
+        }
+        this.#getLogTimer = setInterval(() => {
+            this.$http.sendPost({
+                url: this.$config.apis.comm_service_log,
+                success: (log) => {
+                    //const serverLog = log.replaceAll("\n", "<br/>");
+                    const serverLog = (log || "")
+                        .replace(/\x1b\[[0-9;]*m/g, "")
+                        .replace(/\r\n|\r|\n/g, "<br/>");
+                    if (serverLog !== this.#log) {
+                        this.#log = serverLog;
+                    } else {
+                        this.#logCount++;
                     }
-                }, 1000);
-            }
-        });
-    }
-
-    /**
-     * 检查更新
-     */
-    #checkUpdate() {
-        this.$http.sendPost({
-            url: this.$config.apis.comm_remoteVersion,
-            success: (data) => {
-                if (!data || data.trim() === "") {
-                    this.$helper.warning("未获取到版本信息，请检查网络连接");
-                    return;
+                    if (completionMarkers.some((marker) => serverLog.includes(marker))) {
+                        this.#scheduleLogClose();
+                    }
                 }
-                if (data.trim() === this.$config.data.version) {
-                    this.$helper.success("当前已是最新版本");
-                } else {
-                    this.$helper.showAlertLayer({
-                        title: "更新提示",
-                        content: `检测到新版本：${data.trim()}，是否更新？`,
-                        onCancel: () => {
-                            this.$helper.warning("已取消更新");
-                        },
-                        onOk: () => {
-                            //window.open("https://example.com/download");
-                            this.#runAction(this.$config.apis.comm_update, "正在更新");
-                        }
-                    });
-                }
+            });
+            if (this.#logCount > 8) {
+                clearInterval(this.#getLogTimer);
+                this.#getLogTimer = null;
+                // 某些固件脚本输出可能没有标准完成标记；日志连续稳定时
+                // 也视为本次操作已结束，仍保留 3 秒阅读时间。
+                this.#scheduleLogClose();
             }
-        });
-        //this.#runAction(this.$config.apis.comm_checkUpdate, "正在检查更新");
-    }
-
-    /**
-     * 更新规则
-     */
-    #updateRules() {
-        this.#runAction(this.$config.apis.comm_updateRules, "正在更新规则");
+        }, 700);
     }
 
     /**
@@ -302,12 +343,6 @@ class Status extends React.Component {
                             {this.state.workingDir}
                         </div>
                     }
-                </div>
-                <div className="system-stat">
-                    <div className="stat-label">版本</div>
-                    <div className="stat-value">
-                        {this.$config.data.version}
-                    </div>
                 </div>
                 <div className="system-stat">
                     <div className="stat-label">国内延时</div>
@@ -359,42 +394,6 @@ class Status extends React.Component {
                         }}>
                             <span className="icon-reboot"/>
                             重启代理
-                        </button>,
-                        <button className="btn-secondary" key={"reboot-ui"} onClick={(e) => {
-                            this.$helper.showAlertLayer({
-                                title: "操作提示",
-                                content: "确定要重启WEB UI服务吗？UI会断掉哦~",
-                                onCancel: () => {
-                                    this.$helper.warning("已取消重启WEB UI服务");
-                                },
-                                onOk: () => {
-                                    this.#restartUI();
-                                }
-                            });
-                        }}>
-                            <span className="icon-reboot"/>
-                            重启 WEB UI
-                        </button>,
-                        <button className="btn-secondary" key={"update-rules"} onClick={(e) => {
-                            this.$helper.showAlertLayer({
-                                title: "操作提示",
-                                content: "确定要更新规则吗？",
-                                onCancel: () => {
-                                    this.$helper.warning("已取消更新规则");
-                                },
-                                onOk: () => {
-                                    this.#updateRules();
-                                }
-                            });
-                        }}>
-                            <span className="icon-update"/>
-                            更新规则
-                        </button>,
-                        <button className="btn-secondary" key={"check-update"} onClick={(e) => {
-                            this.#checkUpdate();
-                        }}>
-                            <span className="icon-check"/>
-                            检查更新
                         </button>
                     ]
                 }

@@ -40,6 +40,7 @@ type SaveDeviceControlConfig struct {
 	Blacklist string `json:"blacklist"`
 	// Whitelist 白名单 MAC 地址, 一行一个
 	Whitelist string `json:"whitelist"`
+	Mode      string `json:"mode,omitempty"`
 }
 
 // SaveIP4ControlConfig 保存 IPv4 控制配置请求结构体
@@ -48,6 +49,7 @@ type SaveIP4ControlConfig struct {
 	Blacklist string `json:"blacklist"`
 	// Whitelist 白名单 IPv4 地址, 一行一个
 	Whitelist string `json:"whitelist"`
+	Mode      string `json:"mode,omitempty"`
 }
 
 // SaveIP6ControlConfig 保存 IPv6 控制配置请求结构体
@@ -56,6 +58,7 @@ type SaveIP6ControlConfig struct {
 	Blacklist string `json:"blacklist"`
 	// Whitelist 白名单 IPv6 地址, 一行一个
 	Whitelist string `json:"whitelist"`
+	Mode      string `json:"mode,omitempty"`
 }
 
 // SaveDomainControlConfig 保存域名控制配置请求结构体
@@ -64,16 +67,13 @@ type SaveDomainControlConfig struct {
 	Blocklist string `json:"blocklist"`
 	// Blacklist 域名黑名单列表, 一行一个
 	Blacklist string `json:"blacklist"`
-	// Whitelist 域名白名单列表, 一行一个
-	Whitelist string `json:"whitelist"`
-	// Hostlist 域名 hosts 列表, 一行一个
-	Hostlist string `json:"hostlist"`
+	// Whitelist 用户自定义域名直连白名单, 一行一个。
+	// 使用指针兼容旧版客户端：未提供字段时保留已有自定义白名单，显式传空字符串才会清空。
+	Whitelist *string `json:"whitelist"`
 }
 
-// SaveNode 添加节点请求结构体
-type SaveNode struct {
-	// Action 操作类型，如 add、edit
-	Action string `json:"action" validate:"required,oneof=add edit"`
+// AddNode 添加节点请求结构体
+type AddNode struct {
 	// Type 节点类型，如 naive、shadowsocks 等
 	Type string `json:"type" validate:"required"`
 	// Data 节点数据，前端序列化后的 JSON 字符串
@@ -84,4 +84,74 @@ type SaveNode struct {
 type NodeTagRequest struct {
 	// Tag 节点唯一标识
 	Tag string `json:"tag" validate:"required"`
+}
+
+// SetRuntimeModeRequest 设置主页快速切换的总体运行模式。
+type SetRuntimeModeRequest struct {
+	// Mode 可选 rule、gfw、global、direct。
+	Mode string `json:"mode" validate:"required"`
+}
+
+// ProxyCheckRequest 请求按当前路由规则预判一个网站域名的出站方式。
+type ProxyCheckRequest struct {
+	Domain string `json:"domain" validate:"required,max=2048"`
+}
+
+// PingNodeRequest 请求从路由器测试指定节点的 TCP 连接延迟。
+type PingNodeRequest struct {
+	Tag string `json:"tag" validate:"required"`
+}
+
+// SetNodeEnabledRequest 启用或停用单个节点。
+type SetNodeEnabledRequest struct {
+	Tag     string `json:"tag" validate:"required"`
+	Enabled bool   `json:"enabled"`
+}
+
+// UpdateNodeRequest 更新节点原始配置。保留原始 JSON 可兼容订阅转换产生的协议。
+type UpdateNodeRequest struct {
+	OldTag string `json:"old_tag" validate:"required"`
+	Data   string `json:"data" validate:"required"`
+}
+
+// SaveSubscriptionRequest 新增或更新订阅配置。
+type SaveSubscriptionRequest struct {
+	ID                  string `json:"id,omitempty"`
+	Name                string `json:"name" validate:"required,min=1,max=64"`
+	URL                 string `json:"url" validate:"required,max=2048"`
+	Enabled             *bool  `json:"enabled,omitempty"`
+	UpdateIntervalHours int    `json:"update_interval_hours,omitempty"`
+	FetchMode           string `json:"fetch_mode,omitempty"`
+	AutoApply           bool   `json:"auto_apply"`
+	AutoRestart         bool   `json:"auto_restart"`
+}
+
+// SubscriptionIDRequest 订阅 ID 请求。
+type SubscriptionIDRequest struct {
+	ID string `json:"id" validate:"required"`
+}
+
+// RefreshSubscriptionRequest 手动刷新订阅。
+type RefreshSubscriptionRequest struct {
+	ID          string `json:"id" validate:"required"`
+	ApplyConfig *bool  `json:"apply_config,omitempty"`
+	Restart     bool   `json:"restart"`
+}
+
+// SaveAccessControlRequest 保存默认访问策略和规则。
+type SaveAccessControlRequest struct {
+	// Mode 可选 rule、gfw、global、direct；为空时保留现有总体模式。
+	Mode        string              `json:"mode,omitempty"`
+	DefaultMode string              `json:"default_mode"`
+	Rules       []AccessControlRule `json:"rules"`
+}
+
+// AccessControlRule API 视图，字段与 db.AccessRule 相同但避免 req 包依赖数据库包。
+type AccessControlRule struct {
+	ID      string `json:"id,omitempty"`
+	Name    string `json:"name"`
+	Source  string `json:"source"`
+	Mode    string `json:"mode"`
+	Ports   string `json:"ports,omitempty"`
+	Enabled bool   `json:"enabled"`
 }

@@ -68,7 +68,9 @@ class LogDialog extends DialogBase {
                         content: content
                     }, () => {
                         const contentContainer = $("#log-content").closest(".content");
-                        contentContainer.scrollTop(contentContainer[0].scrollHeight);
+                        if (contentContainer.length > 0) {
+                            contentContainer.scrollTop(contentContainer[0].scrollHeight);
+                        }
                     });
                 }
             }, 500);

@@ -21,6 +21,7 @@ import InputDialog from "./dialog/InputDialog";
 import LogDialog from "./dialog/LogDialog";
 import ChangePwdDialog from "./dialog/ChangePwdDialog";
 import AddNodeDialog from "./dialog/AddNodeDialog";
+import NodeEditDialog from "./dialog/NodeEditDialog";
 import {message} from 'antd';
 
 /**
@@ -55,6 +56,15 @@ class Helper {
             let element = this.getLayerOutEle();
             const root = window.createRoot(element);
             root.render(<AddNodeDialog config={config}/>);
+        });
+    }
+
+    /** 弹出原始节点 JSON 编辑器 */
+    showNodeEditDialog(config) {
+        this.closeLayer(() => {
+            let element = this.getLayerOutEle();
+            const root = window.createRoot(element);
+            root.render(<NodeEditDialog config={config || {}}/>);
         });
     }
 
@@ -481,7 +491,7 @@ class Helper {
             }
             $(".ns-content").append($(`<div class='${className}'>
         <div><span></span><span></span><span></span></div>
-         <div class="loading-text">${text}</div>
+         <div>${text}</div>
 </div>`));
             setTimeout(() => {
                 $(".custom-loading").addClass("show")

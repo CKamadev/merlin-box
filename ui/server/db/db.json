@@ -9,8 +9,7 @@
     "enableIPv6": 1,
     "enableUDP": 0,
     "disableQUIC": 1,
-    "routeSelfProxy": 0,
-    "tcpFastOpen": 0
+    "routeSelfProxy": 0
   },
   "dns": {
     "china": [
@@ -36,168 +35,87 @@
   },
   "domain": {
     "blocklist": "# 广告屏蔽\nad.com\ndoubleclick.net",
-    "blacklist": "# 苹果相关地址 强制走代理\na1.mzstatic.com\na2.mzstatic.com\na3.mzstatic.com\na4.mzstatic.com\na5.mzstatic.com\nadcdownload.apple.com\nadcdownload.apple.com.akadns.net\namp-api-updates.apps.apple.com\namp-api.media.apple.com\napp-site-association.cdn-apple.com\nappldnld.apple.com\nappldnld.g.aaplimg.com\nappleid.cdn-apple.com\napps.apple.com\napps.mzstatic.com\nbag-cdn.itunes-apple.com.akadns.net\ncdn-cn1.apple-mapkit.com\ncdn-cn2.apple-mapkit.com\ncdn-cn3.apple-mapkit.com\ncdn-cn4.apple-mapkit.com\ncdn.apple-mapkit.com\ncdn1.apple-mapkit.com\ncdn2.apple-mapkit.com\ncdn3.apple-mapkit.com\ncdn4.apple-mapkit.com\ncds-cdn.v.aaplimg.com\ncds.apple.com\ncds.apple.com.akadns.net\ncdsassets.apple.com\ncerts.apple.com\ncl1-cdn.origin-apple.com.akadns.net\ncl1.apple.com\ncl2-cn.apple.com\ncl2.apple.com\ncl3-cdn.origin-apple.com.akadns.net\ncl3.apple.com\ncl4-cdn.origin-apple.com.akadns.net\ncl4-cn.apple.com\ncl4.apple.com\ncl5-cdn.origin-apple.com.akadns.net\ncl5.apple.com\nclientflow.apple.com\nclientflow.apple.com.akadns.net\ncn-smp-paymentservices.apple.com\nconfiguration.apple.com\nconfiguration.apple.com.akadns.net\ncrl.apple.com\ncstat.apple.com\ncstat.cdn-apple.com\ndd-cdn.origin-apple.com.akadns.net\ndejavu.apple.com\ndevimages-cdn.apple.com\ndevstreaming-cdn.apple.com\ndownload.developer.apple.com\nexperiments.apple.com\ngs-loc-cn.apple.com\ngs-loc.apple.com\ngsp10-ssl-cn.ls.apple.com\ngsp12-cn.ls.apple.com\ngsp13-cn.ls.apple.com\ngsp4-cn.ls.apple.com\ngsp4-cn.ls.apple.com.edgekey.net.globalredir.akadns.net\ngsp5-cn.ls.apple.com\ngsp85-cn-ssl.ls.apple.com\ngspe19-2-cn-ssl.ls-apple.com.akadns.net\ngspe19-2-cn-ssl.ls.apple.com\ngspe19-cn-ssl.ls.apple.com\ngspe19-cn.ls-apple.com.akadns.net\ngspe19-cn.ls.apple.com\ngspe21-ssl.ls.apple.com\ngspe35-ssl.ls.apple.com\ngspe79-cn-ssl.ls.apple.com\nguzzoni-apple-com.v.aaplimg.com\nguzzoni.apple.com\nguzzoni.smoot.apple.com\niadsdk.apple.com\nicloud-cdn.icloud.com.akadns.net\nicloud.cdn-apple.com\nimages.apple.com.edgekey.net.globalredir.akadns.net\ninit-kt.apple.com\ninit-p01md-lb.push-apple.com.akadns.net\ninit-p01md.apple.com\ninit-p01st-lb.push-apple.com.akadns.net\ninit-p01st.push.apple.com\ninit-s01st-lb.push-apple.com.akadns.net\ninit-s01st.push.apple.com\ninit.ess.apple.com\niosapps.itunes.g.aaplimg.com\nipcdn.apple.com\niphone-ld.apple.com\niphone-ld.origin-apple.com.akadns.net\nis-ssl.mzstatic.com-cn-lb.itunes-apple.com.akadns.net\nis1-ssl.mzstatic.com\nis1.mzstatic.com\nis2-ssl.mzstatic.com\nis2.mzstatic.com\nis3-ssl.mzstatic.com\nis3.mzstatic.com\nis4-ssl.mzstatic.com\nis4.mzstatic.com\nis5-ssl.mzstatic.com\nis5.mzstatic.com\nitunes-apple.com.akadns.net\nitunes.apple.com\nitunesconnect.apple.com\nmesu-cdn.apple.com.akadns.net\nmesu-china.apple.com.akadns.net\nmesu.apple.com\nml.cdn-apple.com\nmusic.apple.com\nocsp-lb.apple.com.akadns.net\nocsp.apple.com\nocsp2-lb.apple.com.akadns.net\nocsp2.apple.com\noscdn.apple.com\noscdn.origin-apple.com.akadns.net\nosxapps.itunes.g.aaplimg.com\npancake.apple.com\npancake.cdn-apple.com.akadns.net\npba0.apple.com\nprobe.siri.apple.com\nprod-support.apple-support.akadns.net\npublicassets.cdn-apple.com\nreserve-prime.apple.com\ns.mzstatic.com\nseed-sequoia.siri.apple.com\nseed-swallow.siri.apple.com\nseed.siri.apple.com\nsequoia.apple.com\nsh-pod2-smp-device.apple.com\nshazam-insights.cdn-apple.com\nsmp-device-content.apple.com\nstatic.gc.apple.com\nstocks-sparkline-lb.apple.com.akadns.net\nstocks-sparkline.apple.com\nstore.apple.com\nstore.apple.com.edgekey.net\nstore.apple.com.edgekey.net.globalredir.akadns.net\nstore.storeimages.apple.com.akadns.net\nstore.storeimages.cdn-apple.com\nsupport-china.apple-support.akadns.net\nsupport.apple.com\nswallow-apple-com.v.aaplimg.com\nswallow.apple.com\nswcatalog-cdn.apple.com.akadns.net\nswcatalog.apple.com\nswcdn.apple.com\nswcdn.g.aaplimg.com\nswdist.apple.com\nswdist.apple.com.akadns.net\nswscan-cdn.apple.com.akadns.net\nswscan.apple.com\nsylvan.apple.com\ntj-pod1-smp-device.apple.com\nupdates-http.cdn-apple.com\nupdates-http.cdn-apple.com.akadns.net\nupdates.cdn-apple.com\nvalid.apple.com\nvalid.origin-apple.com.akadns.net\nweather-data.apple.com\nweather-data.apple.com.akadns.net\nweather-map.apple.com\nweather-map2.apple.com\nweatherkit.apple.com\nwww.apple.com\nwww.apple.com.edgekey.net.globalredir.akadns.net\nxp.apple.com",
-    "whitelist": "# 域名白名单，强制不走代理\n*.mysql.rds.aliyuncs.com",
-    "hostlist": "# 自定义解析\n192.168.50.111 haha.com"
+    "blacklist": "# 苹果相关地址 强制走代理\na1.mzstatic.com\na2.mzstatic.com\na3.mzstatic.com\na4.mzstatic.com\na5.mzstatic.com\nadcdownload.apple.com\nadcdownload.apple.com.akadns.net\namp-api-updates.apps.apple.com\namp-api.media.apple.com\napp-site-association.cdn-apple.com\nappldnld.apple.com\nappldnld.g.aaplimg.com\nappleid.cdn-apple.com\napps.apple.com\napps.mzstatic.com\nbag-cdn.itunes-apple.com.akadns.net\ncdn-cn1.apple-mapkit.com\ncdn-cn2.apple-mapkit.com\ncdn-cn3.apple-mapkit.com\ncdn-cn4.apple-mapkit.com\ncdn.apple-mapkit.com\ncdn1.apple-mapkit.com\ncdn2.apple-mapkit.com\ncdn3.apple-mapkit.com\ncdn4.apple-mapkit.com\ncds-cdn.v.aaplimg.com\ncds.apple.com\ncds.apple.com.akadns.net\ncdsassets.apple.com\ncerts.apple.com\ncl1-cdn.origin-apple.com.akadns.net\ncl1.apple.com\ncl2-cn.apple.com\ncl2.apple.com\ncl3-cdn.origin-apple.com.akadns.net\ncl3.apple.com\ncl4-cdn.origin-apple.com.akadns.net\ncl4-cn.apple.com\ncl4.apple.com\ncl5-cdn.origin-apple.com.akadns.net\ncl5.apple.com\nclientflow.apple.com\nclientflow.apple.com.akadns.net\ncn-smp-paymentservices.apple.com\nconfiguration.apple.com\nconfiguration.apple.com.akadns.net\ncrl.apple.com\ncstat.apple.com\ncstat.cdn-apple.com\ndd-cdn.origin-apple.com.akadns.net\ndejavu.apple.com\ndevimages-cdn.apple.com\ndevstreaming-cdn.apple.com\ndownload.developer.apple.com\nexperiments.apple.com\ngs-loc-cn.apple.com\ngs-loc.apple.com\ngsp10-ssl-cn.ls.apple.com\ngsp12-cn.ls.apple.com\ngsp13-cn.ls.apple.com\ngsp4-cn.ls.apple.com\ngsp4-cn.ls.apple.com.edgekey.net.globalredir.akadns.net\ngsp5-cn.ls.apple.com\ngsp85-cn-ssl.ls.apple.com\ngspe19-2-cn-ssl.ls-apple.com.akadns.net\ngspe19-2-cn-ssl.ls.apple.com\ngspe19-cn-ssl.ls.apple.com\ngspe19-cn.ls-apple.com.akadns.net\ngspe19-cn.ls.apple.com\ngspe21-ssl.ls.apple.com\ngspe35-ssl.ls.apple.com\ngspe79-cn-ssl.ls.apple.com\nguzzoni-apple-com.v.aaplimg.com\nguzzoni.apple.com\nguzzoni.smoot.apple.com\niadsdk.apple.com\nicloud-cdn.icloud.com.akadns.net\nicloud.cdn-apple.com\nimages.apple.com.edgekey.net.globalredir.akadns.net\ninit-kt.apple.com\ninit-p01md-lb.push-apple.com.akadns.net\ninit-p01md.apple.com\ninit-p01st-lb.push-apple.com.akadns.net\ninit-p01st.push.apple.com\ninit-s01st-lb.push-apple.com.akadns.net\ninit-s01st.push.apple.com\ninit.ess.apple.com\niosapps.itunes.g.aaplimg.com\nipcdn.apple.com\niphone-ld.apple.com\niphone-ld.origin-apple.com.akadns.net\nis-ssl.mzstatic.com-cn-lb.itunes-apple.com.akadns.net\nis1-ssl.mzstatic.com\nis1.mzstatic.com\nis2-ssl.mzstatic.com\nis2.mzstatic.com\nis3-ssl.mzstatic.com\nis3.mzstatic.com\nis4-ssl.mzstatic.com\nis4.mzstatic.com\nis5-ssl.mzstatic.com\nis5.mzstatic.com\nitunes-apple.com.akadns.net\nitunes.apple.com\nitunesconnect.apple.com\nmesu-cdn.apple.com.akadns.net\nmesu-china.apple.com.akadns.net\nmesu.apple.com\nml.cdn-apple.com\nmusic.apple.com\nocsp-lb.apple.com.akadns.net\nocsp.apple.com\nocsp2-lb.apple.com.akadns.net\nocsp2.apple.com\noscdn.apple.com\noscdn.origin-apple.com.akadns.net\nosxapps.itunes.g.aaplimg.com\npancake.apple.com\npancake.cdn-apple.com.akadns.net\npba0.apple.com\nprobe.siri.apple.com\nprod-support.apple-support.akadns.net\npublicassets.cdn-apple.com\nreserve-prime.apple.com\ns.mzstatic.com\nseed-sequoia.siri.apple.com\nseed-swallow.siri.apple.com\nseed.siri.apple.com\nsequoia.apple.com\nsh-pod2-smp-device.apple.com\nshazam-insights.cdn-apple.com\nsmp-device-content.apple.com\nstatic.gc.apple.com\nstocks-sparkline-lb.apple.com.akadns.net\nstocks-sparkline.apple.com\nstore.apple.com\nstore.apple.com.edgekey.net\nstore.apple.com.edgekey.net.globalredir.akadns.net\nstore.storeimages.apple.com.akadns.net\nstore.storeimages.cdn-apple.com\nsupport-china.apple-support.akadns.net\nsupport.apple.com\nswallow-apple-com.v.aaplimg.com\nswallow.apple.com\nswcatalog-cdn.apple.com.akadns.net\nswcatalog.apple.com\nswcdn.apple.com\nswcdn.g.aaplimg.com\nswdist.apple.com\nswdist.apple.com.akadns.net\nswscan-cdn.apple.com.akadns.net\nswscan.apple.com\nsylvan.apple.com\ntj-pod1-smp-device.apple.com\nupdates-http.cdn-apple.com\nupdates-http.cdn-apple.com.akadns.net\nupdates.cdn-apple.com\nvalid.apple.com\nvalid.origin-apple.com.akadns.net\nweather-data.apple.com\nweather-data.apple.com.akadns.net\nweather-map.apple.com\nweather-map2.apple.com\nweatherkit.apple.com\nwww.apple.com\nwww.apple.com.edgekey.net.globalredir.akadns.net\nxp.apple.com"
   },
   "nodes": [
     {
       "is_default": false,
-      "name": "my_anytls",
-      "password": "888888",
-      "server": "1.1.1.4",
-      "server_port": 80,
-      "tag": "637efc73-0ce1-4580-8b0a-b5ec787e6644",
+      "name": "我的Naive节点",
+      "password": "admin",
+      "quic": false,
+      "quic_congestion_control": "",
+      "server": "1.1.1.1",
+      "server_port": 443,
+      "tag": "4c4b28f3-a45e-42fb-8fa0-218be350c9e9",
       "tls": {
         "enabled": true,
-        "server_name": "www.cloufflare.com"
+        "server_name": "cloudflare.com"
+      },
+      "type": "naive",
+      "udp_over_tcp": false,
+      "username": "admin"
+    },
+    {
+      "is_default": false,
+      "method": "2022-blake3-aes-128-gcm",
+      "name": "我的SS节点",
+      "network": "",
+      "password": "x8Kp3V7mQ2nL9sAaBcDeFg==",
+      "server": "2.2.2.2",
+      "server_port": 443,
+      "tag": "06c852af-af2e-4089-87af-463efc54fa46",
+      "type": "shadowsocks",
+      "udp_over_tcp": false
+    },
+    {
+      "is_default": false,
+      "name": "我的anytls",
+      "password": "admin",
+      "server": "3.3.3.3",
+      "server_port": 443,
+      "tag": "ae6d6624-90fb-4db0-9c26-16a17de3b195",
+      "tls": {
+        "enabled": true,
+        "server_name": "cloudflare.com"
       },
       "type": "anytls"
     },
     {
-      "flow": "xtls-rprx-vision",
-      "is_default": false,
-      "name": "my_vless----",
-      "network": "",
-      "server": "2.2.2.2",
-      "server_port": 8888,
-      "tag": "5c3f1b5f-1002-4d37-80bc-7295c3462b44",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0",
-          "short_id": "0123456789abcdef"
-        },
-        "server_name": "www.cloudflare.com"
-      },
-      "transport": {
-        "type": ""
-      },
-      "type": "vless",
-      "uuid": "04763738-9dd4-4d2d-a8ac-a2b52a26df66"
-    },
-    {
-      "flow": "",
-      "is_default": false,
-      "name": "my_vless2",
-      "network": "",
-      "server": "1.1.1.1",
-      "server_port": 9999,
-      "tag": "1dbb9d3f-96be-47dc-8ae2-9505a4fe2f20",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": false,
-          "public_key": "",
-          "short_id": ""
-        },
-        "server_name": "www.cloudflare.com"
-      },
-      "transport": {
-        "type": ""
-      },
-      "type": "vless",
-      "uuid": "04763738-9dd4-4d2d-a8ac-a2b52a26df66"
-    },
-    {
-      "is_default": false,
-      "mode": "",
-      "name": "my_snell",
-      "network": "",
-      "obfs_host": "",
-      "obfs_mode": "",
-      "psk": "132465",
-      "reuse": false,
-      "server": "1.1.1.1",
-      "server_port": 80,
-      "tag": "bb553692-e411-42db-91c1-7a0ccf8b2509",
-      "type": "snell",
-      "userkey": "User Key",
-      "version": 6
-    },
-    {
       "down_mbps": 100,
       "is_default": false,
-      "name": "my_hy2",
-      "network": "tcp",
+      "name": "我的hy2",
+      "network": "",
       "obfs": {
-        "password": "123",
-        "type": "gecko"
+        "password": "xxx",
+        "type": "salamander"
       },
-      "password": "124",
-      "server": "2.2.2.2",
-      "server_port": 90,
-      "tag": "ada981dd-6c07-4030-869e-694df72c9d19",
+      "password": "jjjjj",
+      "server": "4.4.4.4",
+      "server_port": 4443,
+      "tag": "58a090be-75e8-4d13-9326-662fc4c6f038",
       "tls": {
         "alpn": [
           "h3"
         ],
         "enabled": true,
-        "server_name": "www.cloudflare.com"
+        "server_name": "cloudflare.com"
       },
       "type": "hysteria2",
       "up_mbps": 100
     },
     {
-      "is_default": false,
-      "name": "my_naive",
-      "password": "123456",
-      "quic": false,
-      "quic_congestion_control": "",
-      "server": "3.3.3.3",
-      "server_port": 999,
-      "tag": "2a8ab2a6-bc39-4461-8aaf-036eb8dc0740",
-      "tls": {
-        "enabled": true,
-        "server_name": "www.cloudflare.com"
-      },
-      "type": "naive",
-      "udp_over_tcp": true,
-      "username": "123456"
-    },
-    {
       "is_default": true,
-      "method": "2022-blake3-aes-128-gcm",
-      "name": "my_ss",
+      "name": "mytrojan",
       "network": "",
-      "password": "123456",
-      "server": "6.6.6.6",
-      "server_port": 80,
-      "tag": "d83c3d97-abd5-4785-87e1-61c8b24004b3",
-      "type": "shadowsocks",
-      "udp_over_tcp": true
-    },
-    {
-      "is_default": false,
-      "name": "my_trojan",
-      "network": "",
-      "password": "123",
-      "server": "8.8.8.8",
-      "server_port": 123,
-      "tag": "fb399367-8c0d-4309-83c4-c0809a1cf41f",
+      "password": "8JCsPssfgS8tiRwiMlhARg==",
+      "server": "1.1.1.1",
+      "server_port": 8888,
+      "tag": "7da5f446-f6e3-4c8e-97cb-359c0af93656",
       "tls": {
         "enabled": true,
-        "server_name": "www.cloudflare.com"
-      },
-      "transport": {
-        "path": "/ws",
-        "type": "ws"
+        "server_name": "cloudflare.com"
       },
       "type": "trojan"
-    },
-    {
-      "is_default": false,
-      "name": "haha",
-      "password": "123465",
-      "server": "6.6.6.6",
-      "server_port": 999,
-      "tag": "95ecf9c1-ddf8-4f16-833c-e96eae3dc64a",
-      "tls": {
-        "enabled": true,
-        "server_name": "www.cloudflare.com"
-      },
-      "type": "anytls"
     }
   ]
 }

@@ -32,7 +32,8 @@ class DeviceControl extends React.Component {
             whitelistError: false,
             blacklistError: false,
             whitelist: "",
-            blacklist: ""
+            blacklist: "",
+            mode: "all"
         };
     }
 
@@ -81,7 +82,8 @@ class DeviceControl extends React.Component {
             success: (data) => {
                 this.setState({
                     whitelist: data.whitelist || "",
-                    blacklist: data.blacklist || ""
+                    blacklist: data.blacklist || "",
+                    mode: data.mode || ((data.whitelist || "") ? "whitelist" : ((data.blacklist || "") ? "blacklist" : "all"))
                 });
             }
         });
@@ -100,7 +102,8 @@ class DeviceControl extends React.Component {
             url: this.$config.apis.comm_saveDeviceControlConfig,
             data: {
                 whitelist: this.state.whitelist,
-                blacklist: this.state.blacklist
+                blacklist: this.state.blacklist,
+                mode: this.state.mode
             },
             success: () => {
                 this.$helper.success("配置保存成功，重启服务生效。");
@@ -153,9 +156,17 @@ class DeviceControl extends React.Component {
                 <h2>设备控制</h2>
             </div>
             <div className="device-hint">
-                <div>🚀 配置白名单设备后，只有白名单设备可以走代理；⛔ 黑名单设备无论如何都不走代理，且黑名单优先。</div>
+                <div>🚀 可选择全部代理、仅白名单代理，或除黑名单外代理；黑名单规则优先于白名单。</div>
                 <div>📝 支持使用 # 注释，允许空行；每行一个 MAC 地址，也可在 MAC 后追加 # 注释。</div>
-                <div>⚠️ 只要白名单中有内容，就会启用白名单功能，此时如果里面没有有效MAC地址，会导致所有设备都不会走代理。</div>
+                <div>⚠️ 保存“全部代理”会清空本页黑白名单；选择白名单或黑名单模式时，仅对应列表生效。</div>
+            </div>
+            <div className="device-mode-row">
+                <label>设备代理模式</label>
+                <select className="feature-input" value={this.state.mode} onChange={(e) => this.setState({mode: e.target.value})}>
+                    <option value="all">全部设备代理</option>
+                    <option value="whitelist">仅白名单设备代理</option>
+                    <option value="blacklist">除黑名单外设备代理</option>
+                </select>
             </div>
             <div className="device-config">
                 <div className="device-group">

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 
 #
 #  merlin-box - A sing-box + smartdns routing and proxy script solution for ASUSWRT-Merlin routers.
@@ -23,7 +23,7 @@ CUR_DIR=$(cd "$(dirname "$0")"; pwd)
 # 脚本名称
 SCRIPT_NAME="$(basename "$0")"
 # 脚本版本
-SCRIPT_VERSION="1.1.0"
+SCRIPT_VERSION="1.1.8"
 # PID
 PID_FILE="/tmp/merlin-box.pid"
 
@@ -35,30 +35,63 @@ readonly MB_DNS_CHAIN_V6="MERLINKBOX_DNS_V6"
 readonly MB_PROXY_CHAIN_V6="MERLINKBOX_PROXY_V6"
 readonly MB_ONESELF_CHAIN_V6="MERLINKBOX_ONESELF_V6"
 
+# merlin-box 使用的固定端口。端口统一放在这里，避免 MTK 固件上的
+# 管理页面、SmartDNS 和透明代理配置各自使用不同的旧端口。
+readonly MB_SOCKS_PORT=65101
 # sing-box 监听的 TPROXY 端口
-readonly MB_TPROXY_PORT=65002
+readonly MB_TPROXY_PORT=65102
 # sing-box 监听的 REDIRECT 端口
-readonly MB_REDIRECT_PORT=65003
+readonly MB_REDIRECT_PORT=65103
+# WebUI 管理页面端口
+readonly MB_WEBUI_PORT=17808
 # iptables 打标值与 ip rule 匹配值（一个32位无符号整数, 建议1到255）
 readonly MB_FWMARK=168
 # 自定义本地路由表编号 (1到32767)
 readonly MB_ROUTE_TABLE=111
 # 必须在 sing-box 的 outbound 中配置 （一个32位无符号整数, 建议1到255）
 readonly MB_SINGBOX_OUT_MARK=169
+# 进程 PID 文件。使用精确 PID 清理，避免误杀其它软件中心插件的同名进程。
+readonly MB_SINGBOX_PID_FILE="/tmp/merlin-box-singbox.pid"
+readonly MB_SMARTDNS_PID_FILE="/tmp/merlin-box-smartdns.pid"
+# dnsmasq.postconf 状态目录。启动时只替换自己的副本，停止时按校验值安全恢复原文件。
+readonly MB_DNSMASQ_POSTCONF="/jffs/scripts/dnsmasq.postconf"
+readonly MB_DNSMASQ_STATE_DIR="/jffs/merlin-box-state"
+readonly MB_DNSMASQ_BACKUP="${MB_DNSMASQ_STATE_DIR}/dnsmasq.postconf.orig"
+readonly MB_DNSMASQ_OWNER="${MB_DNSMASQ_STATE_DIR}/dnsmasq.postconf.owner"
+readonly MB_DNSMASQ_INSTALLED_MD5="${MB_DNSMASQ_STATE_DIR}/dnsmasq.postconf.md5"
+readonly MB_DNSMASQ_LINK="${MB_DNSMASQ_STATE_DIR}/dnsmasq.postconf.link"
+# watchdog 状态与日志。watchdog 只在 enabled 标记存在时自恢复，
+# 因此手动 stop 后不会被后台进程重新拉起。
+readonly MB_WATCHDOG_SCRIPT="${CUR_DIR}/scripts/merlinbox_watchdog.sh"
+readonly MB_WATCHDOG_PID_FILE="/tmp/merlin-box-watchdog.pid"
+readonly MB_WATCHDOG_LOG_FILE="/tmp/merlin-box-watchdog.log"
+readonly MB_WATCHDOG_ENABLED_FILE="${MB_DNSMASQ_STATE_DIR}/watchdog.enabled"
+readonly MB_START_OPTIONS_FILE="${MB_DNSMASQ_STATE_DIR}/start-options"
+readonly MB_WEBUI_PID_FILE="/tmp/merlin-box-webui.pid"
 # IP分流/白名单相关变量(直连)
 readonly MB_IPSET_NAME="merlinkbox_chn"
 readonly MB_IPSET_NAME_V6="merlinkbox_chn_v6"
+# 用户自定义域名直连白名单解析出的地址集合（优先级高于代理黑名单）
+readonly MB_IPSET_CUSTOM_NAME="merlinkbox_custom_chn"
+readonly MB_IPSET_CUSTOM_NAME_V6="merlinkbox_custom_chn_v6"
 # IP分流/黑名单相关变量(强制代理)
 readonly MB_IPSET_BLACKLIST_NAME="merlinkbox_blacklist"
 readonly MB_IPSET_BLACKLIST_NAME_V6="merlinkbox_blacklist_v6"
+# GFW 域名解析出的地址集合（仅 GFW 黑名单模式使用）
+readonly MB_IPSET_GFW_NAME="merlinkbox_gfw"
+readonly MB_IPSET_GFW_NAME_V6="merlinkbox_gfw_v6"
 # 设备黑名单MAC地址SET NAME
 readonly MB_MAC_BLACKLIST_NAME="merlinkbox_mac_blacklist"
 # 设备白名单MAC地址SET NAME
 readonly MB_MAC_WHITELIST_NAME="merlinkbox_mac_whitelist"
+readonly MB_ACCESS_DEFAULT_MODE_FILE="${CUR_DIR}/res/access-default-mode"
+readonly MB_ACCESS_RULE_FILE="${CUR_DIR}/res/access-rules.conf"
+readonly MB_RUNTIME_MODE_FILE="${CUR_DIR}/res/proxy-mode"
 readonly MB_CHN_IP4_FILE="${CUR_DIR}/res/chn-ip4.txt"
 readonly MB_IP4_WHITELIST_FILE="${CUR_DIR}/res/ip4-whitelist.txt" #这里面的东西不会被代理
 readonly MB_IP4_BLACKLIST_FILE="${CUR_DIR}/res/ip4-blacklist.txt" #这里面的东西会被强制代理
 readonly MB_CHN_IP6_FILE="${CUR_DIR}/res/chn-ip6.txt"
+readonly MB_GFW_SITE_FILE="${CUR_DIR}/res/gfw-site.txt"
 readonly MB_IP6_WHITELIST_FILE="${CUR_DIR}/res/ip6-whitelist.txt" #这里面的东西不会被代理
 readonly MB_IP6_BLACKLIST_FILE="${CUR_DIR}/res/ip6-blacklist.txt" #这里面的东西会被强制代理
 readonly MB_MAC_BLACKLIST_FILE="${CUR_DIR}/res/device_blacklist.txt" #这里面的设备不会被代理
@@ -91,22 +124,22 @@ show_help() {
   $SCRIPT_NAME <command> [args]
 
 命令:
-  start           启动服务，可选参数: [enable_ipv6] [disable_quic_from_lan] [enable_udp] [enable_oneself_proxy] [tcp_fast_open(0/1/2/3)]
-  stop            停止服务
-  restart         重启服务，可选参数: [enable_ipv6] [disable_quic_from_lan] [enable_udp] [enable_oneself_proxy] [tcp_fast_open(0/1/2/3)]
-  server          启动WEBUI服务，子命令：start/stop/restart 默认start，可选参数: [port]
-  update          更新merlin-box
-  remote_version  显示远程仓库最新版本
-  install         设置 merlin-box 开机自启
-  uninstall       卸载 merlin-box 开机自启
-  tool            工具命令
-  test            测试命令
+  start        启动服务，可选参数: [enable_ipv6] [disable_quic_from_lan] [enable_udp] [enable_oneself_proxy]
+  stop         停止服务
+  restart      重启服务，可选参数: [enable_ipv6] [disable_quic_from_lan] [enable_udp] [enable_oneself_proxy]
+  server       管理WEBUI服务，子命令: start/stop/restart (默认start)，可选参数: [port]
+  stop_server  停止WEBUI服务（兼容旧命令）
+  watchdog     查看 watchdog 状态 (status)、采样内存 (sample)、停止 watchdog (stop) 或清除恢复熔断 (reset)
+  install      设置 merlin-box 开机自启
+  uninstall    卸载 merlin-box 开机自启
+  tool         工具命令
+  test         测试命令
 
 tool 子命令:
   compress_singbox   压缩 sing-box 可执行文件
   compress_smartdns  压缩 smartdns 可执行文件
   show_devices       显示局域网 DHCP 设备列表
-  update_rules       更新规则文件 (chn-ip4/ip6/site)
+  update_rules       更新规则文件 (chn-ip4/ip6/site/gfw-site)
   build_singbox      编译构建 sing-box 可执行文件
   download_smartdns  下载 smartdns 可执行文件
   sub2box            将订阅链接转换为 sing-box 配置文件
@@ -117,12 +150,11 @@ test 子命令:
   print        测试彩色打印输出
   debug        测试调试函数
 
-start 参数说明 (默认值: 1 1 0 0 1):
+start 参数说明 (默认值: 1 1 0 0):
   enable_ipv6            是否启用 IPv6 (0/1)
   disable_quic_from_lan  是否屏蔽 LAN 侧 QUIC (0/1)
   enable_udp             是否启用 UDP 代理 (0/1)
   enable_oneself_proxy   是否启用路由自身代理 (0/1)
-  tcp_fast_open          TCP Fast Open 值 (0/1/2/3)
 
 选项:
   -h, --help    显示帮助信息
@@ -141,13 +173,102 @@ show_version() {
 }
 
 #=========================================
+# watchdog 管理
+#=========================================
+watchdog_process_running() {
+  local watchdog_pid
+  [ -s "$MB_WATCHDOG_PID_FILE" ] || return 1
+  watchdog_pid="$(sed -n '1p' "$MB_WATCHDOG_PID_FILE" 2>/dev/null)"
+  case "$watchdog_pid" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  kill -0 "$watchdog_pid" 2>/dev/null
+}
+
+start_watchdog() {
+  [ -x "$MB_WATCHDOG_SCRIPT" ] || return 0
+
+  mkdir -p "$MB_DNSMASQ_STATE_DIR" || return 1
+  printf '%s\n' enabled > "$MB_WATCHDOG_ENABLED_FILE" || return 1
+
+  # 用户主动 start/restart 表示确认重新启用自动恢复，应清除旧熔断；
+  # watchdog 自恢复和 WAN 自动重启则保留计数，避免 OOM 后立即重启循环。
+  if [ "${MB_WATCHDOG_SELF_HEAL:-0}" != "1" ] &&
+      [ "${MB_WATCHDOG_PRESERVE_STATE:-0}" != "1" ]; then
+    "$MB_WATCHDOG_SCRIPT" reset >/dev/null 2>&1 || true
+  fi
+
+  if watchdog_process_running; then
+    return 0
+  fi
+  rm -f "$MB_WATCHDOG_PID_FILE"
+
+  nohup "$MB_WATCHDOG_SCRIPT" loop >> "$MB_WATCHDOG_LOG_FILE" 2>&1 &
+  local watchdog_pid="$!"
+  printf '%s\n' "$watchdog_pid" > "$MB_WATCHDOG_PID_FILE" || return 1
+  return 0
+}
+
+stop_watchdog() {
+  # watchdog 自己执行恢复时会以 MB_WATCHDOG_SELF_HEAL=1 调用 start；
+  # 不能在这条恢复链路中把当前 watchdog 杀掉或写成 disabled。
+  if [ "${MB_WATCHDOG_SELF_HEAL:-0}" = "1" ]; then
+    return 0
+  fi
+
+  mkdir -p "$MB_DNSMASQ_STATE_DIR"
+  printf '%s\n' disabled > "$MB_WATCHDOG_ENABLED_FILE"
+
+  if [ -s "$MB_WATCHDOG_PID_FILE" ]; then
+    local watchdog_pid
+    watchdog_pid="$(sed -n '1p' "$MB_WATCHDOG_PID_FILE" 2>/dev/null)"
+    case "$watchdog_pid" in
+      ''|*[!0-9]*) ;;
+      *)
+        if [ "$watchdog_pid" != "$$" ] && kill -0 "$watchdog_pid" 2>/dev/null; then
+          kill -15 "$watchdog_pid" 2>/dev/null
+          sleep 1
+          kill -9 "$watchdog_pid" 2>/dev/null
+        fi
+        ;;
+    esac
+  fi
+  rm -f "$MB_WATCHDOG_PID_FILE"
+
+  if [ "${MB_WATCHDOG_PRESERVE_STATE:-0}" != "1" ]; then
+    "$MB_WATCHDOG_SCRIPT" reset >/dev/null 2>&1 || true
+  fi
+}
+
+migrate_runtime_ports() {
+  # 1.1.5 将本地监听端口迁移到不常见端口。只替换 sing-box 的
+  # listen_port 字段和 SmartDNS 的本机 SOCKS 上游，不触碰节点的 server_port。
+  if [ -f "$CUR_DIR/conf/config.json" ]; then
+    sed -i \
+      -e 's/"listen_port"[[:space:]]*:[[:space:]]*65001/"listen_port": 65101/g' \
+      -e 's/"listen_port"[[:space:]]*:[[:space:]]*65002/"listen_port": 65102/g' \
+      -e 's/"listen_port"[[:space:]]*:[[:space:]]*65003/"listen_port": 65103/g' \
+      "$CUR_DIR/conf/config.json"
+  fi
+  if [ -f "$CUR_DIR/conf/smartdns.conf" ]; then
+    sed -i 's|127\.0\.0\.1:65001|127.0.0.1:65101|g' "$CUR_DIR/conf/smartdns.conf"
+  fi
+}
+
+#=========================================
 # 启动服务
 #=========================================
 start() {
 
   #如果未在路由器中执行, 直接return并给出警告
   if ! is_running_on_router; then
-      print_warning "⚠️ 当前环境非路由器，无法启动 merlin-box。$1 $2 $3 $4 $5"
+      print_warning "⚠️ 当前环境非路由器，无法启动 merlin-box。$1 $2 $3 $4"
+      return 1
+  fi
+
+  # MTK/AArch64 与 ARM 版本共用静态核心，但仍需确认固件能力。
+  if ! check_router_capabilities; then
+      print_error "脚本终止执行：当前固件不满足 merlin-box 运行条件。"
       return 1
   fi
 
@@ -155,7 +276,6 @@ start() {
   local start_disable_quic_from_lan="${2:-$MB_DISABLE_QUIC_FROM_LAN}"
   local start_enable_udp="${3:-$MB_ENABLE_UDP}"
   local start_enable_oneself_proxy="${4:-$MB_ENABLE_ONESELF_PROXY}"
-  local tcp_fast_open="${5:-1}"
 
   case "$start_enable_ipv6" in
     0|1) ;;
@@ -191,7 +311,16 @@ start() {
   MB_ENABLE_UDP="$start_enable_udp"
   MB_ENABLE_ONESELF_PROXY="$start_enable_oneself_proxy"
 
-	print_line "start merlin-box ${MB_ENABLE_IPV6} ${MB_DISABLE_QUIC_FROM_LAN} ${MB_ENABLE_UDP} ${MB_ENABLE_ONESELF_PROXY} ${tcp_fast_open}"
+  migrate_runtime_ports
+
+  # 记录最近一次有效启动参数，watchdog 自恢复时沿用用户选择，
+  # 不会因为默认值变化而意外打开 IPv6/UDP/自身代理。
+  mkdir -p "$MB_DNSMASQ_STATE_DIR"
+  printf '%s %s %s %s\n' \
+    "$MB_ENABLE_IPV6" "$MB_DISABLE_QUIC_FROM_LAN" \
+    "$MB_ENABLE_UDP" "$MB_ENABLE_ONESELF_PROXY" > "$MB_START_OPTIONS_FILE"
+
+	print_line "start merlin-box ${MB_ENABLE_IPV6} ${MB_DISABLE_QUIC_FROM_LAN} ${MB_ENABLE_UDP} ${MB_ENABLE_ONESELF_PROXY}"
 
   # 如果已经启用IPV6支持，使用 check_ipv6_support 函数检测当前路由是否支持IPv6，如果不支持则禁用IPv6支持
   if [ "$MB_ENABLE_IPV6" -eq 1 ]; then
@@ -201,33 +330,69 @@ start() {
     fi
   fi
 
-  # 如果未能成功加载 TPROXY 模块，停止执行
+  # 选择透明代理实现。MTK/TX-AX6000 的内核通常没有 IPv4 TPROXY，
+  # 此时由 setup_lan_tproxy() 自动切换到 TCP REDIRECT；UDP 透明代理
+  # 和 IPv6 TPROXY 则不能安全启用，必须显式降级而不是让服务半启动。
   if ! check_and_load_tproxy; then
-      print_error "脚本终止执行：因不支持 tproxy。"
-      exit 1
+      print_error "脚本终止执行：透明代理能力检测失败。"
+      return 1
   fi
+  if [ "${MB_TPROXY_AVAILABLE:-0}" != "1" ] && [ "$MB_ENABLE_UDP" = "1" ]; then
+      print_warning "⚠️ 当前固件没有 IPv4 TPROXY，已自动关闭 UDP 透明代理；TCP REDIRECT 仍可用。"
+      MB_ENABLE_UDP=0
+  fi
+  if [ "$MB_ENABLE_IPV6" = "1" ] && [ "${MB_IPV6_TPROXY_AVAILABLE:-0}" != "1" ]; then
+      print_warning "⚠️ 当前固件没有 IPv6 TPROXY，已自动关闭 IPv6 透明代理，防止 IPv6 绕过规则。"
+      MB_ENABLE_IPV6=0
+  fi
+  # 记录降级后的实际启动参数，供 watchdog 自恢复时沿用。
+  printf '%s %s %s %s\n' \
+    "$MB_ENABLE_IPV6" "$MB_DISABLE_QUIC_FROM_LAN" \
+    "$MB_ENABLE_UDP" "$MB_ENABLE_ONESELF_PROXY" > "$MB_START_OPTIONS_FILE"
 
-  # 如果存在 merlin-box 已经在运行，先停止它
-  if is_running; then
+  # 如果存在 merlin-box 的 PID 文件，说明 merlin-box 已经在运行，先停止它
+  if [ -f "$PID_FILE" ]; then
     print_warning "检测到 merlin-box 已经在运行，先停止它"
     stop
     sleep 2
   fi
 
-  # set_tcp_fast_open
-  set_tcp_fast_open "$tcp_fast_open"
-
-	# 清理iptables规则
+  # 清理iptables规则
 	reset_iptables
-  # 启动singbox socks:65001  tproxy:65002 redirect:65003
-  start_singbox
+  # 启动 sing-box socks:${MB_SOCKS_PORT} tproxy:${MB_TPROXY_PORT} redirect:${MB_REDIRECT_PORT}
+  if ! start_singbox; then
+    print_error "❌ sing-box 启动失败，未继续接管 DNS。"
+    clear_iptables
+    return 1
+  fi
   # 启动smartdns服务
-	start_smartdns
+	if ! start_smartdns; then
+    print_error "❌ smartdns 启动失败，正在回滚 sing-box 与防火墙规则。"
+    stop_singbox
+    clear_iptables
+    return 1
+  fi
   # 重启dnsmasq服务
-  restart_dnsmasq
+  if ! restart_dnsmasq; then
+    print_error "❌ dnsmasq 重启失败，正在回滚 merlin-box。"
+    stop_smartdns
+    stop_singbox
+    clear_iptables
+    return 1
+  fi
 
-  # 保存 sing-box 的 PID
-  pidof sing-box > "$PID_FILE"
+  # 保存 merlin-box 自己记录的 sing-box PID，避免 pidof 误记录其它插件实例。
+  if [ -s "$MB_SINGBOX_PID_FILE" ]; then
+    cp -f "$MB_SINGBOX_PID_FILE" "$PID_FILE"
+  else
+    print_error "❌ 未找到 merlin-box 的 sing-box PID 文件。"
+    return 1
+  fi
+
+  # 核心服务成功后启动 watchdog。失败只记录警告，不影响本次代理启动。
+  if ! start_watchdog; then
+    print_warning "⚠️ watchdog 启动失败，本次代理仍已启动；请检查 $MB_WATCHDOG_LOG_FILE。"
+  fi
 
   # 完成
 	print_line "merlin-box complete"
@@ -246,7 +411,8 @@ stop() {
 
 	print_line "stop merlin-box"
 
-	reset_tcp_fast_open
+  # 先停 watchdog 并写入 disabled 标记，避免手动 stop 后被自恢复逻辑重新拉起。
+  stop_watchdog
 
 	stop_singbox
 	stop_smartdns
@@ -268,12 +434,15 @@ restart() {
 
   #如果未在路由器中执行, 直接return并给出警告
   if ! is_running_on_router; then
-      print_warning "⚠️ 当前环境非路由器，无法重启 merlin-box。$1 $2 $3 $4 $5"
+      print_warning "⚠️ 当前环境非路由器，无法重启 merlin-box。$1 $2 $3 $4"
       #print_warning "⚠️ 当前环境非路由器，无法重启 merlin-box。"
       return 1
   fi
 
-  print_line "restart merlin-box $1 $2 $3 $4 $5"
+  print_line "restart merlin-box $1 $2 $3 $4"
+
+  # 重启期间暂停 watchdog，新的 start 成功后会重新启用它。
+  stop_watchdog
 
   stop_singbox
   stop_smartdns
@@ -283,7 +452,7 @@ restart() {
     rm -f "$PID_FILE"
   fi
   sleep 2
-  start "$1" "$2" "$3" "$4" "$5"
+  start "$1" "$2" "$3" "$4"
 }
 
 #=========================================
@@ -294,30 +463,6 @@ test_debug() {
 	#clear_iptables
 	#start_singbox
 	#start_smartdns
-
-  #config_file="${CUR_DIR}/db/db.json"
-  #enableIPv6=$(get_json_value "enableIPv6" 1 "$config_file")
-  #enableUDP=$(get_json_value "enableUDP" 0 "$config_file")
-  #disableQUIC=$(get_json_value "disableQUIC" 1 "$config_file")
-  #routeSelfProxy=$(get_json_value "routeSelfProxy" 0 "$config_file")
-
-  #echo "enableIPv6: $enableIPv6"
-  #echo "enableUDP: $enableUDP"
-  #echo "disableQUIC: $disableQUIC"
-  #echo "routeSelfProxy: $routeSelfProxy"
-
-  #local server_output_bin="${CUR_DIR}/bin/merlin-box"
-  #local raw_version_info
-  #raw_version_info=$("$server_output_bin" version 2>&1)
-  #local raw_version
-  #raw_version=$(echo "$raw_version_info" | sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | tail -n 1)
-  #
-  ##echo "raw_version_info: $raw_version_info"
-  #echo "raw_version: $raw_version"
-
-  #VERSION=$(get_github_latest_release "LandDuck/merlin-box")
-  #print_warning "远程仓库最新版本: $VERSION"
-
 	:
 }
 
@@ -333,50 +478,6 @@ test_print() {
 }
 
 #=========================================
-# 用于第一次初始化
-#=========================================
-init() {
-  #判断是否在路由器中
-  if ! is_running_on_router; then
-      print_warning "⚠️ 当前环境非路由器，无法初始化 merlin-box。"
-      return 1
-  fi
-  #调整脚本权限
-  print_line "初始化merlin-box脚本权限"
-  chmod +x "$CUR_DIR/start_merlin_box.sh"
-  chmod +x "$CUR_DIR/bin/sing-box"
-  chmod +x "$CUR_DIR/bin/smartdns"
-  chmod +x "$CUR_DIR/bin/merlin-box"
-  chmod +x "$CUR_DIR/scripts/dnsmasq.postconf"
-  local merlinbox_bin="${CUR_DIR}/bin/merlin-box"
-  if [ -f "$merlinbox_bin" ]; then
-    chmod +x "$merlinbox_bin"
-  fi
-  print_success "完成脚本权限修改"
-  #询问用户是否安装自动启动
-  read -p "是否安装开机自启脚本？(y/n): " install_autostart
-  if [ "$install_autostart" = "y" ] || [ "$install_autostart" = "Y" ]; then
-    install
-  else
-    print_warning "未安装开机自启脚本，请手动执行 'merlin-box.sh install' 来设置开机自启。"
-  fi
-  #是否启动WEBUI
-  if [ -f "$merlinbox_bin" ]; then
-    read -p "是否启动WEBUI服务？(y/n): " start_webui
-    if [ "$start_webui" = "y" ] || [ "$start_webui" = "Y" ]; then
-      read -p "请输入WEBUI端口号 (默认: 8080): " webui_port
-      webui_port="${webui_port:-8080}"
-      start_server "$webui_port"
-      print_success "WEBUI服务已启动，请访问 http://<路由器IP>:${webui_port} 来访问WEBUI。"
-    else
-      print_warning "未启动WEBUI服务，请手动执行 'merlin-box.sh server' 来启动WEBUI。"
-    fi
-  else
-    print_warning "当前使用的是无UI版本，请手动配置 sing-box 配置文件，再使用 'merlin-box.sh start' 来启动服务。"
-  fi
-}
-
-#=========================================
 # 生成启动脚本 & 将 当前脚本放在 /jffs/scripts/wan-event 中以便每次拨号后自动启动
 #=========================================
 install() {
@@ -386,10 +487,10 @@ install() {
   local boot_script="${CUR_DIR}/start_merlin_box.sh"
   # wan状态改变时触发的脚本路径
   local merlin_wan_event="/jffs/scripts/wan-event"
-  local merlin_wan_event_cifs="/cifs2/scripts/wan-event" # 此脚本用于安装了 USB2JFFS v2.2.0 的路由，因jffs目录被迁移，有可能在未挂载时不执行，原版merlin应该没有这个。
+  local merlin_wan_event_cifs="/cifs2/scripts/wan-event"
   # u盘挂载完成后触发的脚本路径
   local merlin_wan_start="/jffs/scripts/wan-start"
-  local merlin_wan_start_cifs="/cifs2/scripts/wan-start" # 此脚本用于安装了 USB2JFFS v2.2.0 的路由，因jffs目录被迁移，有可能在未挂载时不执行，原版merlin应该没有这个。
+  local merlin_wan_start_cifs="/cifs2/scripts/wan-start"
 
   print_normal "修改脚本中的 MD_ROOT_DIR 为当前目录"
 
@@ -409,8 +510,8 @@ install() {
   fi
   if [ ! -f "${merlin_wan_event_cifs}" ]; then
     print_normal "创建 merlin wan-event 脚本 on cifs"
-    echo "#!/bin/sh" > "${merlin_wan_event_cifs}" 2>/dev/null
-    chmod +x "${merlin_wan_event_cifs}" 2>/dev/null
+    echo "#!/bin/sh" > "${merlin_wan_event_cifs}"
+    chmod +x "${merlin_wan_event_cifs}"
   fi
   # 检查并开启梅林固件的 wan-start
   if [ ! -f "${merlin_wan_start}" ]; then
@@ -420,22 +521,22 @@ install() {
   fi
   if [ ! -f "${merlin_wan_start_cifs}" ]; then
     print_normal "创建 merlin wan-start 脚本 on cifs"
-    echo "#!/bin/sh" > "${merlin_wan_start_cifs}" 2>/dev/null
-    chmod +x "${merlin_wan_start_cifs}" 2>/dev/null
+    echo "#!/bin/sh" > "${merlin_wan_start_cifs}"
+    chmod +x "${merlin_wan_start_cifs}"
   fi
 
   print_normal "将启动脚本添加到 merlin wan-event 和 wan-start 中"
 
   # 将脚本放入 wan-event 和 wan-start（先清理旧的历史写入）
   sed -i "\|${boot_script}|d" "${merlin_wan_event}"
-  sed -i "\|${boot_script}|d" "${merlin_wan_event_cifs}" 2>/dev/null
+  sed -i "\|${boot_script}|d" "${merlin_wan_event_cifs}"
   sed -i "\|${boot_script}|d" "${merlin_wan_start}"
-  sed -i "\|${boot_script}|d" "${merlin_wan_start_cifs}" 2>/dev/null
+  sed -i "\|${boot_script}|d" "${merlin_wan_start_cifs}"
   # 将 $1 $2 作为参数传递给 boot_script，并在后台异步执行
   echo "${boot_script} wan_event \"\$1\" \"\$2\" >/dev/null 2>&1 &" >> "${merlin_wan_event}"
-  echo "${boot_script} wan_event \"\$1\" \"\$2\" >/dev/null 2>&1 &" >> "${merlin_wan_event_cifs}" 2>/dev/null
+  echo "${boot_script} wan_event \"\$1\" \"\$2\" >/dev/null 2>&1 &" >> "${merlin_wan_event_cifs}"
   echo "${boot_script} wan_start \"\$1\" >/dev/null 2>&1 &" >> "${merlin_wan_start}"
-  echo "${boot_script} wan_start \"\$1\" >/dev/null 2>&1 &" >> "${merlin_wan_start_cifs}" 2>/dev/null
+  echo "${boot_script} wan_start \"\$1\" >/dev/null 2>&1 &" >> "${merlin_wan_start_cifs}"
 
   print_success "merlin-box启动脚本已设置完成，wan-event 和 wan-start 已配置。"
 }
@@ -459,7 +560,7 @@ uninstall() {
   fi
   if [ -f "${merlin_wan_event_cifs}" ]; then
     print_normal "从 merlin wan-event on cifs 中删除启动脚本行"
-    sed -i "\|${boot_script}|d" "${merlin_wan_event_cifs}" 2>/dev/null
+    sed -i "\|${boot_script}|d" "${merlin_wan_event_cifs}"
   fi
   # 从 /jffs/scripts/wan-start 中删除启动脚本行
   if [ -f "${merlin_wan_start}" ]; then
@@ -468,7 +569,7 @@ uninstall() {
   fi
   if [ -f "${merlin_wan_start_cifs}" ]; then
     print_normal "从 merlin wan-start on cifs 中删除启动脚本行"
-    sed -i "\|${boot_script}|d" "${merlin_wan_start_cifs}" 2>/dev/null
+    sed -i "\|${boot_script}|d" "${merlin_wan_start_cifs}"
   fi
 
   print_line "merlin-box开机自启已卸载完成"
@@ -486,9 +587,6 @@ main() {
 
   # 根据传入的参数执行相应的操作
 	case "$1" in
-	  init)
-      init
-      ;;
 	  install)
   		install
   		;;
@@ -511,29 +609,45 @@ main() {
       esac
       ;;
 		start)
-      if [ "$#" -gt 6 ]; then
-        print_error "错误: start 最多支持 5 个可选参数，当前传入: $(($# - 1))"
-        print_normal "用法: $SCRIPT_NAME start [enable_ipv6] [disable_quic_from_lan] [enable_udp] [enable_oneself_proxy] [tcp_fast_open(0/1/2/3)]"
+      if [ "$#" -gt 5 ]; then
+        print_error "错误: start 最多支持 4 个可选参数，当前传入: $(($# - 1))"
+        print_normal "用法: $SCRIPT_NAME start [enable_ipv6] [disable_quic_from_lan] [enable_udp] [enable_oneself_proxy]"
         exit 1
       fi
-			start "$2" "$3" "$4" "$5" "$6"
+			start "$2" "$3" "$4" "$5"
 			;;
 		stop)
 			stop
 			;;
 	  server)
-	    case "$2" in
-	      start)
+      case "$2" in
+        start)
           start_server "$3"
           ;;
         stop)
           stop_server
           ;;
         restart)
+          # start_server 会先停止已有实例，因此 restart 不需要重复执行 stop。
           start_server "$3"
           ;;
         *)
+          # 保留旧用法：server [port]，以及不带参数时使用默认端口。
           start_server "$2"
+          ;;
+      esac
+      ;;
+	  stop_server)
+      stop_server
+      ;;
+	  watchdog)
+      case "$2" in
+        status|sample|stop|boot|reset)
+          "$MB_WATCHDOG_SCRIPT" "$2"
+          ;;
+        *)
+          print_error "用法: $SCRIPT_NAME watchdog {status|sample|stop|boot|reset}"
+          exit 1
           ;;
       esac
       ;;
@@ -600,20 +714,13 @@ main() {
       esac
       ;;
 	  restart)
-	    if [ "$#" -gt 6 ]; then
-        print_error "错误: restart 最多支持 5 个可选参数，当前传入: $(($# - 1))"
-        print_normal "用法: $SCRIPT_NAME restart [enable_ipv6] [disable_quic_from_lan] [enable_udp] [enable_oneself_proxy] [tcp_fast_open(0/1/2/3)]"
+	    if [ "$#" -gt 5 ]; then
+        print_error "错误: restart 最多支持 4 个可选参数，当前传入: $(($# - 1))"
+        print_normal "用法: $SCRIPT_NAME restart [enable_ipv6] [disable_quic_from_lan] [enable_udp] [enable_oneself_proxy]"
         exit 1
       fi
-			restart "$2" "$3" "$4" "$5" "$6"
+			restart "$2" "$3" "$4" "$5"
 			;;
-	  remote_version)
-      VERSION=$(get_github_latest_release "LandDuck/merlin-box")
-      print_warning "远程仓库最新版本: $VERSION"
-      ;;
-    update)
-      update
-      ;;
 		-h|--help)
 			show_help
 			;;

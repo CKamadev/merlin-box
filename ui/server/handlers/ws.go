@@ -19,23 +19,54 @@
 package handlers
 
 import (
+	"merlin-box-ui/global"
+	httpHelper "merlin-box-ui/helper/http"
 	"net/http"
+	"net/url"
 	"strings"
-
-	"github.com/LandDuck/merlin-box/global"
-	httpHelper "github.com/LandDuck/merlin-box/helper/http"
+	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
 
+const (
+	wsWriteWait  = 10 * time.Second
+	wsPongWait   = 90 * time.Second
+	wsPingPeriod = 30 * time.Second
+)
+
 var wsUpgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true },
+	// 仅允许同一 host 的浏览器页面建立连接。空 Origin 兼容 curl/非浏览器
+	// 客户端，但不放宽带有其它站点 Origin 的跨站 WebSocket 请求。
+	CheckOrigin: func(r *http.Request) bool {
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin == "" {
+			return true
+		}
+		parsed, err := url.Parse(origin)
+		return err == nil && strings.EqualFold(parsed.Host, r.Host)
+	},
 }
 
-// LogWS 处理 WebSocket 连接，向客户端实时推送服务日志。
+// isEmbeddedWebSocketRequest 与 middleware.Auth 的嵌入页判断保持一致。
+// 软件中心 iframe 没有 merlin-box 登录 token 时，仍可通过同源嵌入会话
+// 查看自己的操作日志；普通访问必须提供有效 token。
+func isEmbeddedWebSocketRequest(r *http.Request) bool {
+	if r.URL.Query().Get("embedded") == "1" {
+		return true
+	}
+	cookie, err := r.Cookie("merlinbox_embedded")
+	if err == nil && cookie.Value == "1" {
+		return true
+	}
+	referer, err := url.Parse(r.Referer())
+	return err == nil && strings.EqualFold(referer.Host, r.Host) && referer.Query().Get("embedded") == "1"
+}
+
+// LogWS 处理 WebSocket 连接，向客户端实时推送服务操作日志。
 // 认证方式：优先读 Authorization 请求头，其次读 URL query 参数 token。
 func LogWS(w http.ResponseWriter, r *http.Request) {
-	// 认证：Header 优先，其次 query param
 	token := strings.TrimSpace(r.Header.Get("Authorization"))
 	if strings.HasPrefix(token, "Bearer ") {
 		token = strings.TrimSpace(strings.TrimPrefix(token, "Bearer "))
@@ -43,8 +74,7 @@ func LogWS(w http.ResponseWriter, r *http.Request) {
 	if token == "" {
 		token = strings.TrimSpace(r.URL.Query().Get("token"))
 	}
-
-	if !global.ValidateAndRefreshAuthToken(token) {
+	if !isEmbeddedWebSocketRequest(r) && !global.ValidateAndRefreshAuthToken(token) {
 		httpHelper.ResponseRequireLogin(w)
 		return
 	}
@@ -54,21 +84,31 @@ func LogWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+	conn.SetReadLimit(64 * 1024)
+	_ = conn.SetReadDeadline(time.Now().Add(wsPongWait))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(wsPongWait))
+	})
 
 	ch := global.LogHub.Subscribe()
 	defer global.LogHub.Unsubscribe(ch)
 
-	// 监听来自客户端的关闭帧（忽略内容），同时转发日志
+	// gorilla/websocket 要求同一连接最多一个并发读者和一个并发写者。
+	// 读协程只负责感知浏览器关闭，写循环负责日志和心跳。
 	closeCh := make(chan struct{})
+	var closeOnce sync.Once
+	signalClose := func() { closeOnce.Do(func() { close(closeCh) }) }
 	go func() {
+		defer signalClose()
 		for {
-			if _, _, err := conn.ReadMessage(); err != nil {
-				close(closeCh)
+			if _, _, readErr := conn.ReadMessage(); readErr != nil {
 				return
 			}
 		}
 	}()
 
+	ticker := time.NewTicker(wsPingPeriod)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-closeCh:
@@ -77,7 +117,13 @@ func LogWS(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
+			_ = conn.SetWriteDeadline(time.Now().Add(wsWriteWait))
 			if err := conn.WriteMessage(websocket.TextMessage, []byte(line)); err != nil {
+				return
+			}
+		case <-ticker.C:
+			_ = conn.SetWriteDeadline(time.Now().Add(wsWriteWait))
+			if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(wsWriteWait)); err != nil {
 				return
 			}
 		}

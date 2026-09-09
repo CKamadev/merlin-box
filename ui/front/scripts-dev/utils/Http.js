@@ -193,6 +193,19 @@ class Http {
         let baseUrl = window.$config.data.apiUrl;
         let requestUrl = baseUrl + url;
 
+        // The Software Center wrapper opens the UI with ?embedded=1.  Carry
+        // that marker onto same-origin API calls so an iframe that does not
+        // retain host cookies can still use the intended no-login entry.
+        let embeddedEntry = false;
+        try {
+            embeddedEntry = new URLSearchParams(window.location.search).get("embedded") === "1";
+        } catch (e) {
+            embeddedEntry = window.location.search.indexOf("embedded=1") !== -1;
+        }
+        if (embeddedEntry) {
+            requestUrl += requestUrl.indexOf("?") !== -1 ? "&embedded=1" : "?embedded=1";
+        }
+
         //检测requestUrl中是否存在queryString
         if (params.count > 0) {
             if (requestUrl.indexOf("?") !== -1) {

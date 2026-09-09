@@ -50,148 +50,6 @@ compress_smartdns() {
 }
 
 #=========================================
-#下载一个文件
-# 参数1: 下载的URL
-# 参数2: 保存的目标路径
-#=========================================
-download_file() {
-
-  local url="$1"
-  local target_path="$2"
-
-  if [ -z "$url" ] || [ -z "$target_path" ]; then
-    print_error "下载文件失败: URL 或目标路径为空"
-    return 1
-  fi
-
-  print_normal "下载文件: $url 到 $target_path"
-
-  if type curl >/dev/null 2>&1; then
-    print_normal "检测到 curl，使用 SOCKS5 代理(127.0.0.1:65001)下载文件"
-    curl --fail --silent --show-error --location --proxy "socks5h://127.0.0.1:65001" -o "$target_path" "$url"
-    if [ $? -ne 0 ]; then
-      print_error "下载 $url 失败"
-      return 1
-    fi
-  else
-    print_normal "未检测到 curl，使用 wget 直连下载规则文件"
-    wget --no-hsts -O "$target_path" "$url"
-    if [ $? -ne 0 ]; then
-      rm -rf "${tmp_dir}"
-      print_error "下载 $url 失败"
-      return 1
-    fi
-  fi
-
-  print_success "下载完成: $target_path"
-
-  return 0
-}
-#=========================================
-# 更新 merlin-box
-#=========================================
-update(){
-    print_line "更新 merlin-box"
-
-    # 检测是否在路由器中, 如果不在不执行
-    print_normal "检测是否在路由器中运行"
-    if ! is_running_on_router; then
-        print_error "未在路由器中运行，无法更新 merlin-box，请在路由器中运行此脚本以更新 merlin-box"
-        exit 1
-    else
-      print_success "检测到在路由器中运行，继续更新 merlin-box"
-    fi
-
-    print_normal "检测仓库最新版本"
-    local latest_version=$(get_github_latest_release "LandDuck/merlin-box")
-    if [ -z "$latest_version" ]; then
-        print_error "获取最新版本失败"
-        exit 1
-    fi
-    print_success "最新版本: $latest_version"
-    if [ "$latest_version" = "$SCRIPT_VERSION" ]; then
-        print_success "当前已是最新版本: $SCRIPT_VERSION"
-        exit 0
-    else
-        print_normal "当前版本: $SCRIPT_VERSION, 最新版本: $latest_version"
-    fi
-
-    print_normal "检测是否为UI版本"
-    local noui=""
-    # merlin-box 可执行文件路径
-    local merlinbox_bin="${CUR_DIR}/bin/merlin-box"
-    #如果 merlin-box 可执行文件不存在，noui='-noui'
-    if [ ! -f "$merlinbox_bin" ]; then
-        print_warning "merlin-box 可执行文件不存在，当前为非UI版本"
-        noui="-noui"
-    else
-        print_normal "merlin-box 可执行文件存在，当前为UI版本"
-    fi
-
-    print_normal "检测CPU架构"
-    local smartdns_bin="${CUR_DIR}/bin/smartdns"
-    local arch
-    arch=$(get_executable_arch "$smartdns_bin")
-    print_success "检测到CPU架构: $arch"
-
-    #如果arch不是 arm或arm64, 则提示错误
-    if [ "$arch" != "arm" ] && [ "$arch" != "arm64" ]; then
-        print_error "不支持的CPU架构: $arch, 仅支持 arm 或 arm64"
-        exit 1
-    fi
-
-    #https://github.com/LandDuck/merlin-box/releases/download/v1.0.7/merlin-box-arm64_1.0.7.tar.gz
-    local download_url="https://github.com/LandDuck/merlin-box/releases/download/v${latest_version}/merlin-box${noui}-${arch}_${latest_version}.tar.gz"
-    print_normal "下载地址: $download_url"
-    local tmp_dir="${CUR_DIR}/.tmp-update-merlin-box"
-    rm -rf "${tmp_dir}"
-    mkdir -p "${tmp_dir}"
-    if [ $? -ne 0 ]; then
-      print_error "创建临时目录失败: ${tmp_dir}"
-      exit 1
-    fi
-
-    local tmp_file="${tmp_dir}/merlin-box.tar.gz"
-    if ! download_file "$download_url" "$tmp_file"; then
-      rm -rf "${tmp_dir}"
-      print_error "下载 merlin-box 失败"
-      exit 1
-    fi
-
-    print_success "下载完成: $tmp_file"
-    print_normal "解压下载的文件"
-    tar -xzf "$tmp_file" -C "$tmp_dir"
-    if [ $? -ne 0 ]; then
-      rm -rf "${tmp_dir}"
-      print_error "解压 merlin-box 失败"
-      exit 1
-    fi
-
-    print_success "解压完成"
-
-    print_normal "复制文件"
-    #bin目录、scripts目录、sh目录
-    #如果是UI版本, 再移动wwwroot目录
-    #LICENSE文件、merlin-box.sh文件、README.md文件、README.zh-CN.md文件、RELEASE.md文件、start_merlin_box.sh文件
-    cp -rf "${tmp_dir}/bin"/* "${CUR_DIR}/bin/"
-    cp -rf "${tmp_dir}/scripts"/* "${CUR_DIR}/scripts/"
-    cp -rf "${tmp_dir}/sh"/* "${CUR_DIR}/sh/"
-    if [ "$noui" = "" ]; then
-      cp -rf "${tmp_dir}/wwwroot"/* "${CUR_DIR}/wwwroot/"
-    fi
-    cp -rf "${tmp_dir}/LICENSE" "${CUR_DIR}/LICENSE"
-    cp -rf "${tmp_dir}/merlin-box.sh" "${CUR_DIR}/merlin-box.sh"
-    cp -rf "${tmp_dir}/README.md" "${CUR_DIR}/README.md"
-    cp -rf "${tmp_dir}/README.zh-CN.md" "${CUR_DIR}/README.zh-CN.md"
-    cp -rf "${tmp_dir}/RELEASE.md" "${CUR_DIR}/RELEASE.md"
-    cp -rf "${tmp_dir}/start_merlin_box.sh" "${CUR_DIR}/start_merlin_box.sh"
-
-    rm -rf "${tmp_dir}"
-    print_success "更新完成，重启相关服务后生效"
-
-}
-
-#=========================================
 # 更新规则文件
 #=========================================
 update_rules() {
@@ -199,16 +57,10 @@ update_rules() {
   # 检测是否在路由器中, 在的话直接下载本项目的规则文件到 res 目录
   if is_running_on_router; then
     print_normal "检测到在路由器中运行，直接下载规则文件到 res 目录"
-
-    # 需要检测是否存在 PID_FILE 文件，如果不存在，证明没有运行，不能更新规则文件
-    if ! is_running; then
-      print_error "merlin-box 可能未运行，请先启动 merlin-box 后再更新规则文件"
-      exit 1
-    fi
-
     # https://raw.githubusercontent.com/LandDuck/merlin-box/main/res/chn-ip4.txt
     # https://raw.githubusercontent.com/LandDuck/merlin-box/main/res/chn-ip6.txt
     # https://raw.githubusercontent.com/LandDuck/merlin-box/main/res/chn-site.txt
+    # https://raw.githubusercontent.com/pexcn/daily/gh-pages/gfwlist/gfwlist.txt
 
     local tmp_dir="${CUR_DIR}/.tmp-update-rules"
     rm -rf "${tmp_dir}"
@@ -218,95 +70,61 @@ update_rules() {
       exit 1
     fi
 
-    for rule in chn-ip4 chn-ip6 chn-site; do
-      local target_file="${CUR_DIR}/res/${rule}.txt"
-      local tmp_file="${tmp_dir}/${rule}.txt"
-      if download_file "https://raw.githubusercontent.com/LandDuck/merlin-box/main/res/${rule}.txt" "${tmp_file}"; then
+    if type curl >/dev/null 2>&1; then
+      print_normal "检测到 curl，使用 SOCKS5 代理(127.0.0.1:${MB_SOCKS_PORT:-65101})下载规则文件"
+      for rule in chn-ip4 chn-ip6 chn-site gfw-site; do
+        local target_file="${CUR_DIR}/res/${rule}.txt"
+        local tmp_file="${tmp_dir}/${rule}.txt"
+        local source_url="https://raw.githubusercontent.com/LandDuck/merlin-box/main/res/${rule}.txt"
+        [ "$rule" = "gfw-site" ] && source_url="https://raw.githubusercontent.com/pexcn/daily/gh-pages/gfwlist/gfwlist.txt"
+        curl --fail --silent --show-error --location --proxy "socks5h://127.0.0.1:${MB_SOCKS_PORT:-65101}" -o "${tmp_file}" "$source_url"
+        if [ $? -ne 0 ]; then
+          rm -rf "${tmp_dir}"
+          print_error "下载 ${rule}.txt 失败"
+          exit 1
+        fi
         cp "${tmp_file}" "${target_file}"
         if [ $? -ne 0 ]; then
           rm -rf "${tmp_dir}"
           print_error "写入 ${target_file} 失败"
           exit 1
         fi
-      else
-        rm -rf "${tmp_dir}"
-        print_error "下载 ${rule}.txt 失败"
-        exit 1
-      fi
-    done
-
+      done
+    else
+      print_normal "未检测到 curl，使用 wget 直连下载规则文件"
+      for rule in chn-ip4 chn-ip6 chn-site gfw-site; do
+        local target_file="${CUR_DIR}/res/${rule}.txt"
+        local tmp_file="${tmp_dir}/${rule}.txt"
+        local source_url="https://raw.githubusercontent.com/LandDuck/merlin-box/main/res/${rule}.txt"
+        [ "$rule" = "gfw-site" ] && source_url="https://raw.githubusercontent.com/pexcn/daily/gh-pages/gfwlist/gfwlist.txt"
+        wget --no-hsts -O "${tmp_file}" "$source_url"
+        if [ $? -ne 0 ]; then
+          rm -rf "${tmp_dir}"
+          print_error "下载 ${rule}.txt 失败"
+          exit 1
+        fi
+        cp "${tmp_file}" "${target_file}"
+        if [ $? -ne 0 ]; then
+          rm -rf "${tmp_dir}"
+          print_error "写入 ${target_file} 失败"
+          exit 1
+        fi
+      done
+    fi
     rm -rf "${tmp_dir}"
+
+    print_success "规则文件更新完成"
 
   else
     print_warning "未在路由器中运行，使用 python3 ./tools/update-rules/main.py 更新规则文件"
-    if command -v python3 >/dev/null 2>&1; then
+    if which python3 >/dev/null 2>&1; then
       python3 ./tools/update-rules/main.py
     else
       print_error "未检测到 python，请先安装 python"
       exit 1
     fi
   fi
-
   print_success "规则文件更新完成"
-}
-
-#==========================================
-# 提取某个可执行文件的CPU架构
-# 参数1: 可执行文件路径
-# 返回值: 输出架构名称 (arm64, arm, x86_64, x86, unknown)
-#==========================================
-get_executable_arch() {
-  local executable_path="$1"
-  local file_info
-  local elf_machine
-  local arch="unknown"
-
-  if [ ! -f "$executable_path" ]; then
-      print_error "错误: 可执行文件不存在: $executable_path"
-      echo "unknown"
-      return 1
-  fi
-
-  # 优先使用 file
-  if type file >/dev/null 2>&1; then
-      file_info=$(file -b "$executable_path" 2>/dev/null)
-
-      case "$file_info" in
-          *aarch64*|*AArch64*|*ARM\ aarch64*)
-              arch="arm64"
-              ;;
-          *ARM*)
-              arch="arm"
-              ;;
-          *x86-64*|*x86_64*)
-              arch="x86_64"
-              ;;
-          *80386*)
-              arch="x86"
-              ;;
-      esac
-
-  # file 不存在时使用 hexdump
-  elif type hexdump >/dev/null 2>&1; then
-      elf_machine=$(hexdump -s 18 -n 2 -e '2/1 "%02x"' "$executable_path" 2>/dev/null)
-
-      case "$elf_machine" in
-          b700)
-              arch="arm64"
-              ;;
-          2800)
-              arch="arm"
-              ;;
-          3e00)
-              arch="x86_64"
-              ;;
-          0300)
-              arch="x86"
-              ;;
-      esac
-  fi
-
-  echo "$arch"
 }
 
 #=========================================
@@ -349,9 +167,25 @@ download_smartdns() {
   local raw_version
   raw_version=$(echo "$raw_version_info" | grep -oP 'Release\K[0-9.]+' || echo "$raw_version_info" | sed -n 's/.*Release\([0-9.]*\).*/\1/p')
 
-  # 2. 提取架构
-  local raw_arch
-  raw_arch=$(get_executable_arch "$file_path")
+  # 2. 提取架构 (通过 file 命令解析 ELF 信息)
+  local file_info
+  file_info=$(file -b "$file_path")
+  local raw_arch="unknown"
+
+  case "$file_info" in
+      *aarch64*|*ARM\ aarch64*)
+          raw_arch="arm64"
+          ;;
+      *ARM*)
+          raw_arch="arm"
+          ;;
+      *x86-64*)
+          raw_arch="x86_64"
+          ;;
+      *80386*)
+          raw_arch="x86"
+          ;;
+  esac
 
   print_warning "当前 smartdns 版本: ${raw_version} (${raw_arch})，目标版本: ${smartdns_version} (${arch})"
 
@@ -414,7 +248,7 @@ subscription_to_singbox_config() {
     fi
     "$merlinbox_bin" tool sub2box --url "$subscription_url"
   else
-    if command -v python3 >/dev/null 2>&1; then
+    if which python3 >/dev/null 2>&1; then
       print_warning "在 PC 上运行，使用 Python 脚本执行转换"
       python3 "$sub2box_py" "$subscription_url"
     else
@@ -500,7 +334,7 @@ build_singbox() {
 
   # 检查工具集
   for cmd in git go tar; do
-    if ! command -v "$cmd" >/dev/null 2>&1; then
+    if ! which "$cmd" >/dev/null 2>&1; then
       print_error "未检测到 $cmd，请先安装 $cmd"
       exit 1
     fi
@@ -624,7 +458,7 @@ build_ui() {
     print_line "构建 UI"
 
     # 检查是否存在 go 命令
-    if ! command -v go >/dev/null 2>&1; then
+    if ! which go >/dev/null 2>&1; then
       print_error "未检测到 go，请先安装 go"
       exit 1
     fi
@@ -653,16 +487,16 @@ build_ui() {
     (
       cd "$front_dir" || exit 1
       # 检测是否存在 node , 如果不存在，提示安装， 但不自动安装
-      if ! command -v node >/dev/null 2>&1; then
+      if ! which node >/dev/null 2>&1; then
         print_error "未检测到 node，请先安装 node"
         exit 1
       fi
       # 检测是否存在 yarn 和 gulp，如果不存在，提示安装， 但不自动安装
-      if ! command -v yarn >/dev/null 2>&1; then
+      if ! which yarn >/dev/null 2>&1; then
         print_error "未检测到 yarn，请先安装 yarn"
         exit 1
       fi
-      if ! command -v gulp >/dev/null 2>&1; then
+      if ! which gulp >/dev/null 2>&1; then
         print_error "未检测到 gulp，请先安装 gulp"
         exit 1
       fi
@@ -688,45 +522,12 @@ build_ui() {
       exit 1
     fi
 
-    # 1. 提取版本号 (通过执行 version 提取最后一行的纯数字版本号)
-    local raw_version_info
-    raw_version_info=$("$server_output_bin" version 2>&1)
-    local raw_version
-    raw_version=$(echo "$raw_version_info" | sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | tail -n 1)
-
-    # 2. 提取架构 (通过 file 命令解析 ELF 信息)
-    local file_info
-    file_info=$(file -b "$server_output_bin")
-    local raw_arch="unknown"
-    case "$file_info" in
-        *aarch64*|*ARM\ aarch64*)
-            raw_arch="arm64"
-            ;;
-        *ARM*)
-            raw_arch="arm"
-            ;;
-        *x86-64*)
-            raw_arch="x86_64"
-            ;;
-        *80386*)
-            raw_arch="x86"
-            ;;
-    esac
-    print_warning "当前 merlin-box 版本: ${raw_version} (${raw_arch})，目标版本: ${SCRIPT_VERSION} (${arch})"
-
-    # 如果版本号和架构相同，则跳过下载
-    if [ "$raw_version" = "$SCRIPT_VERSION" ] && [ "$raw_arch" = "$arch" ]; then
-      print_success "merlin-box 已是最新版本，无需构建"
-      return
-    fi
-
     print_normal "构建服务器端"
 
     # 构建服务器端
     (
       cd "$server_src_dir" || exit 1
-      #将 SCRIPT_VERSION 传递给 go build
-      GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -ldflags="-s -w -X github.com/LandDuck/merlin-box/global.Version=${SCRIPT_VERSION}" -o "$server_output_bin" .
+      GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -ldflags="-s -w" -o "$server_output_bin" .
     )
     if [ $? -ne 0 ]; then
       print_error "构建 UI 服务器端失败"
@@ -758,24 +559,29 @@ get_github_latest_release() {
         return 1
     fi
 
-    print_normal "准备获取 GitHub 仓库 [${repo}] 的最新 Release 版本号">&2
-
-    # 1. 发送请求提取 tag_name
+    # 1. 发送请求提取 tag_name。路由器访问 GitHub 时优先复用已经
+    # 启动的 merlin-box SOCKS5 入站；代理不可用时再尝试直连。
     local tag
-
-    # 是否在路由器中
+    local api_url="https://api.github.com/repos/${repo}/releases/latest"
     if is_running_on_router; then
-      print_normal "在路由器中运行，使用本机sock5代理">&2
-      tag=$(curl -fsS --proxy "socks5h://127.0.0.1:65001" "https://api.github.com/repos/${repo}/releases/latest" \
-              | grep -o '"tag_name": *"[^"]*"' \
-              | head -n 1 \
-              | sed 's/"tag_name": *"\([^"]*\)"/\1/')
+      local socks_port="${MB_SOCKS_PORT:-65101}"
+      print_normal "检测到路由器环境，优先通过 SOCKS5 端口 ${socks_port} 获取 GitHub Release" >&2
+      tag=$(curl -fsS --proxy "socks5h://127.0.0.1:${socks_port}" "$api_url" 2>/dev/null \
+        | grep -o '"tag_name": *"[^"]*"' \
+        | head -n 1 \
+        | sed 's/"tag_name": *"\([^"]*\)"/\1/')
+      if [ -z "$tag" ]; then
+        print_warning "SOCKS5 获取 GitHub Release 失败，尝试直连" >&2
+        tag=$(curl -fsS "$api_url" 2>/dev/null \
+          | grep -o '"tag_name": *"[^"]*"' \
+          | head -n 1 \
+          | sed 's/"tag_name": *"\([^"]*\)"/\1/')
+      fi
     else
-      print_normal "在PC上运行，使用本机直连">&2
-      tag=$(curl -fsS  "https://api.github.com/repos/${repo}/releases/latest" \
-              | grep -o '"tag_name": *"[^"]*"' \
-              | head -n 1 \
-              | sed 's/"tag_name": *"\([^"]*\)"/\1/')
+      tag=$(curl -fsS "$api_url" 2>/dev/null \
+        | grep -o '"tag_name": *"[^"]*"' \
+        | head -n 1 \
+        | sed 's/"tag_name": *"\([^"]*\)"/\1/')
     fi
 
     # 2. 纯数字版本号清洗 (去除 Release、v 等字母前缀/后缀，仅保留数字和 .)
@@ -787,7 +593,7 @@ get_github_latest_release() {
         echo "$version"
         return 0
     else
-        print_error "错误: 无法获取 [${repo}] 的 Release 版本" >&2
+        echo "错误: 无法获取 [${repo}] 的 Release 版本（可能是无效仓库或超出了 API 速率限制）" >&2
         return 1
     fi
 }
@@ -804,7 +610,7 @@ compress_executable_with_upx() {
         return 1
     fi
 
-    if ! command -v upx >/dev/null 2>&1; then
+    if ! which upx >/dev/null 2>&1; then
         print_warning "⚠️ 警告：未检测到 upx 工具，无法进行压缩。请先安装 upx。https://github.com/upx/upx/releases "
         return 1
     fi
@@ -828,22 +634,32 @@ start_server(){
 
   stop_server
 
-  print_line "starting server"
-
   local server_bin="${CUR_DIR}/bin/merlin-box"
   if [ ! -f "$server_bin" ]; then
     print_error "merlin-box 可执行文件不存在，请先构建 UI"
     exit 1
   fi
 
-  # 第一个参数是端口，如果没传入使用 8080
-  local port="${1:-8080}"
+  # 第一个参数是端口，如果没传入使用 merlin-box 的固定管理端口。
+  local port="${1:-${MB_WEBUI_PORT:-17808}}"
+  local server_pid_file="${MB_WEBUI_PID_FILE:-/tmp/merlin-box-webui.pid}"
 
-  #启动命令 merlin-box server --port 8080. 注意后台运行
+  # server 使用相对路径 ./wwwroot；必须从安装目录启动，否则软件中心
+  # 的临时解压目录被清理后，WEBUI 会保留进程但所有静态资源返回 404。
+  if ! cd "$CUR_DIR"; then
+    print_error "❌ 无法进入 WEBUI 目录: $CUR_DIR"
+    exit 1
+  fi
+
+  # 启动命令 merlin-box server --port <管理端口>，注意后台运行。
   nohup "$server_bin" server --port "$port" > /dev/null 2>&1 &
-  if [ $? -eq 0 ]; then
+  local launched_pid="$!"
+  printf '%s\n' "$launched_pid" > "$server_pid_file"
+  sleep 1
+  if kill -0 "$launched_pid" 2>/dev/null; then
     print_success "✅ WEBUI 服务已启动，端口: $port"
   else
+    rm -f "$server_pid_file"
     print_error "❌ WEBUI 服务启动失败，请检查 merlin-box 可执行文件"
     exit 1
   fi
@@ -857,17 +673,55 @@ start_server(){
 stop_server(){
   print_line "stopping server"
 
-  # 与 stop_smartdns 保持一致，直接按进程名查找并优雅/强制停止
+  # 优先使用自己的 PID 文件；只有旧版本没有 PID 文件时才回退到命令行匹配。
   local server_bin="${CUR_DIR}/bin/merlin-box"
+  local server_pid_file="${MB_WEBUI_PID_FILE:-/tmp/merlin-box-webui.pid}"
+  local found=0
 
-  if ps | grep -v grep | grep -q "$server_bin"; then
+  if [ -s "$server_pid_file" ]; then
+    local server_pid
+    server_pid="$(sed -n '1p' "$server_pid_file" 2>/dev/null)"
+    case "$server_pid" in
+      ''|*[!0-9]*) ;;
+      *)
+        local server_cmdline=""
+        if [ -r "/proc/${server_pid}/cmdline" ]; then
+          server_cmdline="$(tr '\000' ' ' < "/proc/${server_pid}/cmdline" 2>/dev/null)"
+        fi
+        if kill -0 "$server_pid" 2>/dev/null; then
+          case "$server_cmdline" in
+            *"$server_bin"*" server"*)
+              found=1
+              print_normal "⚠️ 侦测到正在运行的 WEBUI 服务实例，正在尝试停止..."
+              kill -15 "$server_pid" 2>/dev/null
+              sleep 1
+              kill -9 "$server_pid" 2>/dev/null
+              print_success "✅ WEBUI 服务已成功停止。"
+              ;;
+          esac
+        fi
+        ;;
+    esac
+  fi
+  rm -f "$server_pid_file"
+
+  if [ "$found" -eq 0 ] && ps | grep -v grep | grep -q "$server_bin.* server"; then
     print_normal "⚠️ 侦测到正在运行的 WEBUI 服务实例，正在尝试停止..."
-    killall -15 merlin-box 2>/dev/null
+    for server_pid in $(ps | grep -v grep | grep "$server_bin.* server" | awk '{print $1}'); do
+      case "$server_pid" in
+        ''|*[!0-9]*) continue ;;
+      esac
+      kill -15 "$server_pid" 2>/dev/null
+    done
     sleep 1
-    killall -9 merlin-box 2>/dev/null
-    sleep 1
+    for server_pid in $(ps | grep -v grep | grep "$server_bin.* server" | awk '{print $1}'); do
+      case "$server_pid" in
+        ''|*[!0-9]*) continue ;;
+      esac
+      kill -9 "$server_pid" 2>/dev/null
+    done
     print_success "✅ WEBUI 服务已成功停止。"
-  else
+  elif [ "$found" -eq 0 ]; then
     print_normal "🔍 未发现运行中的 WEBUI 服务实例，无需停止。"
   fi
 }
@@ -902,7 +756,7 @@ package() {
 
   mkdir -p "$package_dir"
   tar -czf "${package_dir}/${package_name}" -C "${CUR_DIR}" --exclude='conf/logs' bin conf db res scripts sh wwwroot *.sh LICENSE *.md
-  tar -czf "${package_dir}/${package_name_noui}" --exclude='bin/merlin-box' --exclude='conf/logs' -C "${CUR_DIR}" bin conf res scripts sh *.sh LICENSE *.md
+  tar -czf "${package_dir}/${package_name_noui}" --exclude='bin/merlin-box' --exclude='conf/logs' -C "${CUR_DIR}" bin conf db res scripts sh *.sh LICENSE *.md
 
   print_success "✅ 打包完成: ${package_dir}/${package_name} 和 ${package_dir}/${package_name_noui}"
 

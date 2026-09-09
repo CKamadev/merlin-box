@@ -6,13 +6,44 @@
 - [简体中文](README.zh-CN.md)
 
 
-A **sing-box + smartdns** routing and proxy script solution based on the **ASUSWRT-Merlin** router environment.
+A **sing-box + smartdns** routing and proxy solution for **ASUSWRT-Merlin** routers.
+
+This repository is the MTK/aarch64 compatibility line of merlin-box. It is tested on
+the **ASUS TX-AX6000 (MT7986/Filogic, aarch64)** running KoolCenter's modified
+firmware, while retaining the existing ARM64/ARM Merlin targets where their firmware
+hooks are compatible. The MTK path detects the available kernel capabilities at
+startup: it uses TPROXY when available and safely falls back to IPv4 TCP REDIRECT
+when an MTK kernel cannot provide transparent TPROXY. Unsupported UDP/IPv6 paths are
+disabled instead of being allowed to bypass the routing policy.
+
+The project combines a lightweight router-side runtime with a mobile-friendly Web UI:
+
+- sing-box handles proxy forwarding and the supported node protocols.
+- SmartDNS handles split DNS and bootstrap resolution.
+- ipset plus iptables/ip6tables handles domain/IP/device policy and transparent routing.
+- The Web UI manages nodes, subscriptions, modes, rules, live logs, traffic samples,
+  watchdog state, and memory diagnostics.
 
 This project aims to clearly separate responsibilities:
 
 - 🛰️ sing-box is only responsible for proxy forwarding
 - 🌐 smartdns is responsible for DNS resolution and domain routing
 - 📦 ipset + iptables/ip6tables is responsible for IP routing and transparent proxy forwarding
+
+#### 📦 Offline installation from KoolCenter Software Center
+
+For a TX-AX6000/MTK router, install the release asset named
+`merlinbox_mtk_full_<version>.tar.gz` from the Software Center's offline package
+workflow. The package includes the MTK-compatible startup scripts, ARM64 binaries,
+Web UI, watchdog, icon, and embedded Software Center entry. The `.asp` file is only
+the Software Center display page; it is not a complete standalone installation
+package. After installation, open the merlin-box icon to enter the embedded Web UI
+without a second login (use this only on a trusted LAN), then configure a node and
+start the proxy from the homepage.
+
+The package installer preserves an existing `db/db.json`, `conf/config.json`, and
+user-maintained `res/` rules during upgrades. Installation itself does not take over
+DNS or firewall rules; the proxy is started explicitly after configuration.
 
 #### 🎥 Quick Start Tutorial
 
@@ -22,7 +53,7 @@ This project aims to clearly separate responsibilities:
 
 ---
 
-# 📋 Features and Limitations
+# 📋 Current Features and Limitations
 
 <table>
   <thead>
@@ -78,20 +109,6 @@ This project aims to clearly separate responsibilities:
       </td>
     </tr>
     <tr>
-      <td>Domain Whitelist</td>
-      <td>✅ Supported</td>
-      <td>
-        Implemented through configuring the site-whitelist.txt whitelist domain list to force specified domains to direct connection.
-      </td>
-    </tr>
-    <tr>
-      <td>Custom HOSTS</td>
-      <td>✅ Supported</td>
-      <td>
-        Implemented through configuring the hosts.txt file for custom HOSTS, commonly used by developers to resolve domain names within the local network for debugging.
-      </td>
-    </tr>
-    <tr>
       <td>IP Whitelist</td>
       <td>✅ Supported</td>
       <td>
@@ -134,17 +151,38 @@ This project aims to clearly separate responsibilities:
       </td>
     </tr>
     <tr>
+      <td>Node Management</td>
+      <td>✅ Supported</td>
+      <td>
+        Supports manual nodes, JSON editing, enable/disable, deletion, single-card selection with confirm-and-connect, default-node selection, and router-local TCP connect latency tests; subscription nodes keep source metadata and filtering.
+      </td>
+    </tr>
+    <tr>
+      <td>Subscriptions</td>
+      <td>✅ Supported</td>
+      <td>
+        Supports HTTP(S) subscriptions, AnyTLS/SS/VMess/VLESS/Trojan/Hysteria2/TUIC/Clash YAML parsing, scheduled refresh, node replacement, and optional automatic restart. VMess/VLESS/Trojan WS/gRPC, TLS fingerprint, and ALPN fields are validated; unknown transports are rejected instead of silently falling back to TCP.
+      </td>
+    </tr>
+    <tr>
+      <td>Access Control</td>
+      <td>✅ Supported</td>
+      <td>
+        Supports Mainland-whitelist, GFW-blacklist, global-proxy, and global-direct modes, plus MAC, IP/CIDR, and port-based direct/proxy exceptions.
+      </td>
+    </tr>
+    <tr>
       <td>UI</td>
       <td>✅ Supported</td>
       <td>
-        WEB UI is started using ./merlin-box.sh server.
+        The homepage owns the node/mode quick selector; the node page provides single-card selection and confirm-and-connect. The UI also has mobile layouts, contrast-safe text, and a persisted day/night switch.
       </td>
     </tr>
     <tr>
       <td>Ping Proxy</td>
-      <td>⏳ Not Supported</td>
+      <td>✅ Supported</td>
       <td>
-        Not in the current proxy scope.
+        Node Management can test saved nodes from the router with a TCP connect latency check.
       </td>
     </tr>
   </tbody>
@@ -157,43 +195,23 @@ This project aims to clearly separate responsibilities:
 - IPv6 requires both local network and upstream server support; when MB_ENABLE_IPV6=1, the script will automatically detect local network IPv6 availability and automatically downgrade to IPv4 if unavailable.
 - ⚠️ The script cannot detect whether the upstream server supports IPv6. If the upstream does not support IPv6 and MB_ENABLE_IPV6=1, since IPv6 priority mode will be used, you may not be able to connect to the internet.
 - QUIC is part of UDP. Regardless of whether UDP proxy is enabled, the project adopts an interception scheme (DROP UDP 443), which means websites that rely on H3/QUIC will not be able to access via QUIC on the client side (usually falls back to TCP/TLS; some sites may fail to open or behave abnormally).
-- ⚠️ Device blacklist and whitelist functionality depends on whether device_blacklist.txt/device_whitelist.txt files exist. As long as the files exist, the script will enable the blacklist/whitelist functionality. If you do not need this feature, please delete these two files.
-- WEB UI is started using ./merlin-box.sh server, with the default port being 8080. You can specify a port when starting: ./merlin-box.sh server 8081. The default login username/password is admin/merlinbox.
----
-
-# 🖥️ UI Preview
-
-<a href="ui/images/login.webp">
-  <img src="ui/images/login.webp" width="120" alt="登录界面">
-</a>
-<a href="ui/images/node.webp">
-  <img src="ui/images/node.webp" width="120" alt="节点管理">
-</a>
-<a href="ui/images/add.webp">
-  <img src="ui/images/add.webp" width="120" alt="添加节点">
-</a>
-<a href="ui/images/domain.webp">
-  <img src="ui/images/domain.webp" width="120" alt="域名黑白名单">
-</a>
-<a href="ui/images/ip4.webp">
-  <img src="ui/images/ip4.webp" width="120" alt="IPv4 黑白名单">
-</a>
-<a href="ui/images/ip6.webp">
-  <img src="ui/images/ip6.webp" width="120" alt="IPv6 黑白名单">
-</a>
-<a href="ui/images/mac.webp">
-  <img src="ui/images/mac.webp" width="120" alt="设备黑白名单">
-</a>
-
+- Device/IP pages now expose explicit modes: devices can proxy all, proxy only the whitelist, or proxy all except the blacklist; IP controls keep the default split, whitelist-direct-only, or blacklist-force-proxy behavior. The legacy file-presence behavior remains compatible.
+- IP allow/deny lists accept single IPs, CIDRs, and trailing `*` wildcards such as `192.168.*`, `10.*`, or `2001:db8:*`; the wildcard must cover a contiguous suffix and is normalized to router-compatible CIDRs when saved.
+- Access-control changes are written without an automatic restart; restart the proxy service after saving to apply new traffic interception rules.
+- The homepage overall mode can be Mainland whitelist, GFW blacklist, global proxy, or global direct. Homepage node/mode changes are saved without an automatic restart; restart from the status panel to apply them. Mainland whitelist sends China IP/domain traffic direct and proxies the remainder; GFW blacklist proxies only GFW/blacklist matches and sends the remainder direct. Device/IP/access exceptions apply in both rule-based modes.
+- WEB UI is started using ./merlin-box.sh server, with the default port being 17808. You can specify a port when starting: ./merlin-box.sh server 17809; the server start/stop/restart subcommands are also available. Direct access to port 17808 still uses admin/merlinbox; opening Module_merlinbox.asp from Software Center uses the embedded no-login entry.
+- Version 1.1.8 includes a watchdog: every 30 seconds it checks merlin-box's own sing-box, SmartDNS, and WebUI processes and recovers them with the last start arguments. To prevent an OOM restart loop, automatic recovery allows three attempts per hour with 60/120/240-second exponential backoff (capped at 300 seconds), then opens a circuit until `./merlin-box.sh watchdog reset` or an explicit `start/restart`. `./merlin-box.sh stop` writes a disabled marker and stops the watchdog, so an intentional stop is not immediately undone. Boot/start/server output is tail-rotated to approximately 128 KiB per file; the watchdog log is capped at 64 KiB. The watchdog also records low-frequency memory samples every 5 minutes by default in `/tmp/merlin-box-memory.log` (capped at 128 KiB), including MemAvailable/Swap/OOM counters and RSS, virtual memory, and thread counts for sing-box, SmartDNS, and WebUI. Sampling reuses the existing watchdog process and adds no resident sampler; run `./merlin-box.sh watchdog sample` for an immediate sample. `MB_MEMORY_SAMPLE_INTERVAL` (minimum 60 seconds), `MB_MEMORY_LOG_FILE`, and `MB_MEMORY_LOG_MAX_BYTES` override the defaults.
+- Rule-source checks release response bodies immediately after validation; rule-line validation now scans incrementally with a 64 KiB per-line limit to reduce peak memory during update/check operations. These changes do not restart the proxy automatically.
 ---
 
 # ⚙️ Core Execution Logic
 
 ## 🌍 Domain Routing (smartdns)
 
-- `res/chn-site.txt` serves as the domain collection
-- Matching domain -> Use China DNS upstream for resolution (`china` group)
-- Other domains -> Use international DNS upstream (`foreign` group, proxied through socks5 by default)
+- `res/chn-site.txt` serves as the China domain collection and `res/gfw-site.txt` as the GFW blacklist collection
+- Mainland whitelist: matching China domains use the `china` DNS group; other domains use `foreign` (proxied through socks5 by default)
+- GFW blacklist: GFW/blacklist domains use `foreign` and populate the proxy IP set; other domains use `china`
+- The WEB UI's Domain Control page (or `res/site-whitelist-custom.txt`) can hold a user-managed direct domain whitelist. It takes precedence over proxy rules in rule-based modes and is kept separate from the auto-updated `site-whitelist.txt`, so “Update black/white lists” does not overwrite it. Global proxy mode still follows the global proxy policy. One domain per line; `*.example.com` is supported.
 
 smartdns configuration:
 
@@ -209,7 +227,8 @@ smartdns configuration:
     - IPv4: `merlinkbox_chn`
     - IPv6: `merlinkbox_chn_v6`
 - Matching IP collection -> Direct connection pass-through
-- Non-matching -> Transparent proxy forwarding to sing-box TPROXY port
+- Non-matching -> Use sing-box TPROXY when available; on MTK kernels without TPROXY, IPv4 TCP automatically falls back to NAT REDIRECT (UDP/IPv6 transparent proxy is safely disabled to prevent rule bypass)
+- If TPROXY is present but the separate `xt_socket` match is not loaded, startup tries to load it; if it remains unavailable, startup continues because the current rules do not depend on that match.
 
 Optional whitelist files:
 
@@ -222,9 +241,9 @@ Optional whitelist files:
 ## 🚀 Proxy Execution (sing-box)
 
 - Inbound:
-    - SOCKS: `65001` (for smartdns foreign upstream to resolve through proxy)
-    - TPROXY: `65002` (for transparent proxy receiving)
-    - REDIRECT: `65003` (for the router itself to access through the proxy)
+    - SOCKS: `65101` (for smartdns foreign upstream to resolve through proxy)
+    - TPROXY: `65102` (for transparent proxy receiving)
+    - REDIRECT: `65103` (for transparent TCP redirect receiving)
 - Outbound: Configure yourself in `conf/config.json`
 
 sing-box (conf/config.json) configuration reference:
@@ -253,7 +272,8 @@ merlin-box/
 │  ├─ config.json           # sing-box configuration
 │  └─ smartdns.conf         # smartdns configuration
 ├─ scripts/
-│  └─ dnsmasq.postconf      # dnsmasq post-processing script (used when taking over port 53)
+│  ├─ dnsmasq.postconf      # dnsmasq post-processing script (used when taking over port 53)
+│  └─ merlinbox_watchdog.sh # core/WebUI self-healing watchdog
 ├─ sh/
 │  ├─ fun.sh                # Core logic
 │  └─ tool.sh               # Implementation of tool subcommands
@@ -264,10 +284,12 @@ merlin-box/
    ├─ chn-ip4.txt           # China IPv4
    ├─ chn-ip6.txt           # China IPv6
    ├─ chn-site.txt          # China domain list
+   ├─ gfw-site.txt           # GFW domain list
    ├─ device_blacklist.txt  # Device blacklist (devices cannot use proxy)
    ├─ device_whitelist.txt  # Device whitelist (only authorized devices can use proxy)
    ├─ site-blocklist.txt    # Blocked domain list (blackhole)
-   └─ site-blacklist.txt    # Blacklist domain list (force proxy)
+   ├─ site-blacklist.txt    # Blacklist domain list (force proxy)
+   └─ site-whitelist-custom.txt # User-managed direct domain whitelist
 ```
 
 ### ⚠️ Notes
@@ -279,14 +301,18 @@ merlin-box/
 |----------|------------------|------------------|
 | RT-BE86U | linux-arm64-musl | smartdns-aarch64 |
 | RT-AC86U | linux-arm64-musl | smartdns-aarch64 |
+| TX-AX6000 (MTK/MT7986, AArch64) | linux-arm64-musl | smartdns-aarch64 |
 
 ---
 
 # 🖥️ Applicable Environments and Device Notes
 
-- ✅ Tested Models: RT-BE86U, RT-AC86U.
-- ✅ Architecture Support: Pre-built packages are provided for ARM64 (64-bit) and ARM (32-bit). Download the appropriate package from the Release page.
+- ✅ Tested Models: RT-BE86U, RT-AC86U, and TX-AX6000 (MTK/MT7986, AArch64) on KoolCenter's modified firmware.
+- ✅ Architecture Support: Pre-built packages are provided for ARM64 (64-bit) and ARM (32-bit). TX-AX6000 uses the ARM64 package; no separate MTK CPU binary is required.
+- ✅ Runtime checks: startup checks CPU architecture, firmware commands, IPv4/IPv6 TPROXY capability, and MTK models; when an MTK kernel lacks TPROXY, IPv4 TCP uses the REDIRECT fallback and unsafe UDP/IPv6 transparent proxying is disabled automatically.
+- ✅ AnyTLS: the subscription converter accepts `anytls://` URIs and Clash YAML entries with `type: anytls`; domain servers are pre-resolved into the hosts DNS server to avoid a bootstrap loop after SmartDNS takes over local DNS.
 - ⏳ More Models: Due to limited access to hardware, additional models have not yet been tested. In theory, any ASUSWRT-Merlin router with an ARM64 or ARM (32-bit) CPU architecture should be able to run Merlin-box. If you encounter any issues, please report them in Issues.
+- ⚠️ Do not run fancyss or another transparent-proxy plugin at the same time. Merlin-box takes over smartdns and dnsmasq DNS configuration while running and restores the previous configuration by checksum when stopped.
 - 💾 Storage: Some routers have limited JFFS storage. Although the binary has been compressed, you may still run out of space. It is recommended to place the program on a USB drive or other external storage.
 - 📂 Installation Directory: Merlin-box can run from any directory, but /jffs/merlin-box is recommended.
 
@@ -304,8 +330,16 @@ merlin-box/
 
 ```bash
 chmod +x merlin-box.sh
-./merlin-box.sh init
+chmod +x start_merlin_box.sh
+chmod +x bin/sing-box
+chmod +x bin/smartdns
+chmod +x bin/merlin-box
+chmod +x scripts/dnsmasq.postconf
 ```
+
+### Software Center Offline Package (MTK)
+
+`dist/merlinbox_mtk_full_1.1.8.tar.gz` is an offline KoolCenter Software Center package for MTK/aarch64 models, including TX-AX6000. On upgrades, the installer preserves the existing `db/db.json`, user `res/` rules, and `conf/config.json`; it does not start the service or take over DNS/iptables during installation. After checking the configuration, run `/jffs/merlin-box/merlin-box.sh start`. The installer copies the icon to `/koolshare/res/icon-merlinbox.png` (the path served by Software Center) and writes both the module-local version and `softcenter_module_merlinbox_version`, preventing the card from falling back to 0.1. The Software Center merlinbox icon opens an embedded no-login management page; use that entry only on a trusted LAN. The homepage contains the only proxy start/stop/restart controls; the new “实时日志” page tails merlin-box/sing-box/SmartDNS output, and “流量监控” samples non-loopback router interface counters and provides a rule-based website egress preview. Interface counters include direct and proxied traffic and are not per-site accounting. Rebuild it with `tools/package_offline.ps1`. The `.asp` file is the Software Center display page, not a standalone replacement for the complete offline archive.
 
 ---
 
@@ -321,7 +355,7 @@ chmod +x merlin-box.sh
 
    Open the following address in your browser:
 
-   `http://ROUTER_IP:8080`
+   `http://ROUTER_IP:17808`
 
 3. **Log in to the WEB UI**
 
@@ -380,11 +414,21 @@ chmod +x merlin-box.sh
 
 - `res/site-blacklist.txt` This project includes Apple-related domains in this file, which helps solve many problems accessing foreign Apple services. Friends accessing China region should modify this file themselves.
 
-### 7. Device blacklist and whitelist (optional)
+### 7. Force direct domain (custom whitelist)
+
+- `res/site-whitelist-custom.txt`: one domain per line, with `*.example.com` supported; it can also be edited from the WEB UI's Domain Control page.
+- This file is separate from the auto-updated `res/site-whitelist.txt`, so updating the black/white lists will not overwrite it.
+
+### 8. Device blacklist and whitelist (optional)
 
 - `res/device_blacklist.txt`: Worried about neighbors leeching and accidentally entering the Lost Forest🌳? Configure neighbors' device MAC addresses in this file.
 - `res/device_whitelist.txt`: Using a whitelist can prevent unauthorized guests from accidentally entering the Lost Forest🌳. Configure common device MAC addresses in this file.
-- ⚠️ If you don't need this feature, please delete the corresponding file; otherwise, the file may exist but have no configured devices, causing devices to fail to connect to the internet.
+- You can also choose all, whitelist-only, or blacklist-excluded mode in the WEB UI's Device Control page; explicit saves synchronize these files.
+
+### 9. Access-control exceptions (optional)
+
+- Set the default proxy/direct policy in the WEB UI's Access Control page.
+- Exceptions support MAC, IP/CIDR, and ports, each choosing direct or proxy; restart the proxy service after saving.
 
 ---
 
@@ -393,20 +437,27 @@ chmod +x merlin-box.sh
 Main entry command:
 
 ```bash
-./merlin-box.sh start                      #Start service (defaults: 1 1 0 0 1)
-./merlin-box.sh start 1 1 0 0 1            #Start with explicit params: IPv6 QUIC-block UDP oneself-proxy TcpFastOpen
+./merlin-box.sh start                      #Start service (defaults: 1 1 0 0)
+./merlin-box.sh start 1 1 0 0              #Start with explicit params: IPv6 QUIC-block UDP oneself-proxy
 ./merlin-box.sh stop                       #Stop service
 ./merlin-box.sh restart                    #Restart service
-./merlin-box.sh restart 1 1 0 0 1          #Restart with explicit params: IPv6 QUIC-block UDP oneself-proxy TcpFastOpen
-./merlin-box.sh server                     #Start WEB UI server, default port is 8080, can specify port on startup: ./merlin-box.sh server 8081. Supports subcommands start/stop/restart, default is start. ./merlin-box.sh server start 8081
+./merlin-box.sh restart 1 1 0 0            #Restart with explicit params: IPv6 QUIC-block UDP oneself-proxy
+./merlin-box.sh server                     #Start WEB UI server (default start, port 17808)
+./merlin-box.sh server start 17809         #Start on a specified port
+./merlin-box.sh server restart 17809       #Restart WEB UI server
+./merlin-box.sh server stop                #Stop WEB UI server
+./merlin-box.sh stop_server                #Legacy stop command
+./merlin-box.sh watchdog status            #Show watchdog, proxy core, and WebUI status
+./merlin-box.sh watchdog sample            #Write one immediate low-frequency memory sample
 ./merlin-box.sh -h                         #Show help information
 ./merlin-box.sh -v                         #Show version information
 ```
 
 - ▶️ `start`: Clean old rules -> Start sing-box -> Start smartdns -> Restart dnsmasq
-- `start` parameters (all optional, each value is `0` or `1`, default is `1 1 0 0 1`):
-  - `enable_ipv6` `disable_quic_from_lan` `enable_udp` `enable_oneself_proxy` `enable_tcp_fast_open`
+- `start` parameters (all optional, each value is `0` or `1`, default is `1 1 0 0`):
+  - `enable_ipv6` `disable_quic_from_lan` `enable_udp` `enable_oneself_proxy`
 - ⏹️ `stop`: Stop sing-box/smartdns -> Clean iptables/ip6tables/ip rule/ipset -> Restart dnsmasq
+- `watchdog status`: show self-healing and memory-sampling status; `sample` writes one immediate sample; `stop` disables the watchdog marker (run `./merlin-box.sh start` to enable it again).
 
 Installation and uninstallation (boot startup):
 

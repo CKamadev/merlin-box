@@ -21,13 +21,14 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"merlin-box-ui/global"
+	"merlin-box-ui/model/resp"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
 	"time"
-
-	"github.com/LandDuck/merlin-box/model/resp"
 
 	"golang.org/x/net/proxy"
 )
@@ -83,7 +84,7 @@ func TestDelay(url string, useProxy bool) int {
 		Timeout: 6 * time.Second,
 	}
 	if useProxy {
-		proxyUrl := "socks5://127.0.0.1:65001"
+		proxyUrl := "socks5://127.0.0.1:" + strconv.Itoa(global.SocksPort)
 		proxyTransport, err := getSocks5Proxy(proxyUrl)
 		if err != nil {
 			return -1
@@ -128,15 +129,40 @@ func newSocks5Proxy(proxyURL string) (*http.Transport, error) {
 		return nil, err
 	}
 
-	dialer, err := proxy.FromURL(u, proxy.Direct)
+	dialer, err := proxy.FromURL(u, &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second})
 	if err != nil {
 		return nil, err
 	}
 
 	return &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			// 通过 socks5 连接目标地址
-			return dialer.Dial(network, addr)
+			// 通过 socks5 连接目标地址，并让请求取消传播到握手。
+			if contextDialer, ok := dialer.(proxy.ContextDialer); ok {
+				return contextDialer.DialContext(ctx, network, addr)
+			}
+			resultCh := make(chan struct {
+				conn net.Conn
+				err  error
+			}, 1)
+			go func() {
+				conn, err := dialer.Dial(network, addr)
+				resultCh <- struct {
+					conn net.Conn
+					err  error
+				}{conn: conn, err: err}
+			}()
+			select {
+			case result := <-resultCh:
+				return result.conn, result.err
+			case <-ctx.Done():
+				go func() {
+					result := <-resultCh
+					if result.conn != nil {
+						_ = result.conn.Close()
+					}
+				}()
+				return nil, ctx.Err()
+			}
 		},
 		TLSHandshakeTimeout: 10 * time.Second,
 		IdleConnTimeout:     30 * time.Second,

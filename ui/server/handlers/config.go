@@ -19,18 +19,16 @@
 package handlers
 
 import (
-	"encoding/json"
 	"fmt"
+	"merlin-box-ui/global"
+	dbHelper "merlin-box-ui/helper/db"
+	httpHelper "merlin-box-ui/helper/http"
+	validateHelper "merlin-box-ui/helper/validate"
+	"merlin-box-ui/model/resp"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/LandDuck/merlin-box/global"
-	dbHelper "github.com/LandDuck/merlin-box/helper/db"
-	httpHelper "github.com/LandDuck/merlin-box/helper/http"
-	validateHelper "github.com/LandDuck/merlin-box/helper/validate"
-	"github.com/LandDuck/merlin-box/model/resp"
 )
 
 // GetBaseConfig 获取基础配置
@@ -65,20 +63,6 @@ func SaveBaseConfig(w http.ResponseWriter, r *http.Request) {
 	if err := dbHelper.SaveBaseConfig(requestData); err != nil {
 		httpHelper.ResponseFailure(w, "保存基础配置失败")
 		return
-	}
-
-	defaultNode, err := dbHelper.GetDefaultNode()
-	if err == nil {
-		var nodeTagInfo struct {
-			Tag string `json:"tag"`
-		}
-		if err := json.Unmarshal(defaultNode, &nodeTagInfo); err == nil {
-			configJson, err := parseNode(defaultNode, nodeTagInfo.Tag)
-			if err == nil {
-				confPath := filepath.Join(global.ConfDir, "config.json")
-				_ = os.WriteFile(confPath, []byte(configJson), 0644)
-			}
-		}
 	}
 
 	if err := updateSmartDNSConfig(requestData); err != nil {

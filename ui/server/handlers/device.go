@@ -19,13 +19,13 @@
 package handlers
 
 import (
+	dbHelper "merlin-box-ui/helper/db"
+	httpHelper "merlin-box-ui/helper/http"
+	validateHelper "merlin-box-ui/helper/validate"
+	dbModel "merlin-box-ui/model/db"
+	"merlin-box-ui/model/req"
 	"net/http"
-
-	dbHelper "github.com/LandDuck/merlin-box/helper/db"
-	httpHelper "github.com/LandDuck/merlin-box/helper/http"
-	validateHelper "github.com/LandDuck/merlin-box/helper/validate"
-	dbModel "github.com/LandDuck/merlin-box/model/db"
-	"github.com/LandDuck/merlin-box/model/req"
+	"strings"
 )
 
 // GetDeviceControlConfig 获取设备控制配置
@@ -45,15 +45,24 @@ func SaveDeviceControlConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	mode := strings.ToLower(strings.TrimSpace(requestData.Mode))
+	if mode != "" && mode != "all" && mode != "whitelist" && mode != "blacklist" {
+		httpHelper.ResponseFailure(w, "设备代理模式必须是 all、whitelist 或 blacklist")
+		return
+	}
 	if err := dbHelper.SaveDeviceControlConfig(dbModel.DeviceInfo{
 		Blacklist: requestData.Blacklist,
 		Whitelist: requestData.Whitelist,
+		Mode:      mode,
 	}); err != nil {
 		httpHelper.ResponseFailure(w, "保存设备控制配置失败")
 		return
 	}
-
-	httpHelper.ResponseSuccess(w, "保存成功")
+	if _, err := rebuildRuntimeConfig(); err != nil {
+		httpHelper.ResponseSuccess(w, map[string]any{"message": "保存成功", "config_applied": false, "warning": err.Error()})
+		return
+	}
+	httpHelper.ResponseSuccess(w, map[string]any{"message": "保存成功", "config_applied": true, "restart_required": true})
 }
 
 // GetIP4ControlConfig 获取 IPv4 控制配置
@@ -72,16 +81,24 @@ func SaveIP4ControlConfig(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if mode := strings.ToLower(strings.TrimSpace(requestData.Mode)); mode != "" && mode != "all" && mode != "whitelist" && mode != "blacklist" {
+		httpHelper.ResponseFailure(w, "IPv4 代理模式必须是 all、whitelist 或 blacklist")
+		return
+	}
 
 	if err := dbHelper.SaveIP4ControlConfig(dbModel.IPControlInfo{
 		Blacklist: requestData.Blacklist,
 		Whitelist: requestData.Whitelist,
+		Mode:      requestData.Mode,
 	}); err != nil {
-		httpHelper.ResponseFailure(w, "保存 IPv4 控制配置失败")
+		httpHelper.ResponseFailure(w, "保存 IPv4 控制配置失败: "+err.Error())
 		return
 	}
-
-	httpHelper.ResponseSuccess(w, "保存成功")
+	if _, err := rebuildRuntimeConfig(); err != nil {
+		httpHelper.ResponseSuccess(w, map[string]any{"message": "保存成功", "config_applied": false, "warning": err.Error()})
+		return
+	}
+	httpHelper.ResponseSuccess(w, map[string]any{"message": "保存成功", "config_applied": true, "restart_required": true})
 }
 
 // GetIP6ControlConfig 获取 IPv6 控制配置
@@ -100,16 +117,24 @@ func SaveIP6ControlConfig(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if mode := strings.ToLower(strings.TrimSpace(requestData.Mode)); mode != "" && mode != "all" && mode != "whitelist" && mode != "blacklist" {
+		httpHelper.ResponseFailure(w, "IPv6 代理模式必须是 all、whitelist 或 blacklist")
+		return
+	}
 
 	if err := dbHelper.SaveIP6ControlConfig(dbModel.IPControlInfo{
 		Blacklist: requestData.Blacklist,
 		Whitelist: requestData.Whitelist,
+		Mode:      requestData.Mode,
 	}); err != nil {
-		httpHelper.ResponseFailure(w, "保存 IPv6 控制配置失败")
+		httpHelper.ResponseFailure(w, "保存 IPv6 控制配置失败: "+err.Error())
 		return
 	}
-
-	httpHelper.ResponseSuccess(w, "保存成功")
+	if _, err := rebuildRuntimeConfig(); err != nil {
+		httpHelper.ResponseSuccess(w, map[string]any{"message": "保存成功", "config_applied": false, "warning": err.Error()})
+		return
+	}
+	httpHelper.ResponseSuccess(w, map[string]any{"message": "保存成功", "config_applied": true, "restart_required": true})
 }
 
 // GetDomainControlConfig 获取域名控制配置
@@ -128,16 +153,25 @@ func SaveDomainControlConfig(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	whitelist := ""
+	if requestData.Whitelist != nil {
+		whitelist = *requestData.Whitelist
+	} else if existing, err := dbHelper.GetDomainControlConfig(); err == nil {
+		// 兼容未升级的旧版前端或脚本：没有传 whitelist 字段时，不要误清空用户列表。
+		whitelist = existing.Whitelist
+	}
 
 	if err := dbHelper.SaveDomainControlConfig(dbModel.DomainControlInfo{
 		Blocklist: requestData.Blocklist,
 		Blacklist: requestData.Blacklist,
-		Whitelist: requestData.Whitelist,
-		Hostlist:  requestData.Hostlist,
+		Whitelist: whitelist,
 	}); err != nil {
 		httpHelper.ResponseFailure(w, "保存域名控制配置失败")
 		return
 	}
-
-	httpHelper.ResponseSuccess(w, "保存成功")
+	if _, err := rebuildRuntimeConfig(); err != nil {
+		httpHelper.ResponseSuccess(w, map[string]any{"message": "保存成功", "config_applied": false, "warning": err.Error()})
+		return
+	}
+	httpHelper.ResponseSuccess(w, map[string]any{"message": "保存成功", "config_applied": true, "restart_required": true})
 }

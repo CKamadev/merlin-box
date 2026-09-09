@@ -38,17 +38,105 @@ type StatusResponse struct {
 	// WorkingDir merlin-box 的路径
 	WorkingDir string `json:"workingDir"`
 	// DomesticDelay 国内延迟 ms
-	// DomesticDelay int `json:"domesticDelay"`
-	// InternationalDelay 国际延迟 ms
-	// InternationalDelay int `json:"internationalDelay"`
-}
-
-// DelayResponse 延迟响应结构体，包含国内和国际延迟
-type DelayResponse struct {
-	// DomesticDelay 国内延迟 ms
 	DomesticDelay int `json:"domesticDelay"`
 	// InternationalDelay 国际延迟 ms
 	InternationalDelay int `json:"internationalDelay"`
+}
+
+// RuntimeLogEntry 是运行时日志源的最近尾部内容。Content 只返回有限长度，
+// 防止日志文件增长后一次请求占用过多路由器内存。
+type RuntimeLogEntry struct {
+	Source    string `json:"source"`
+	Label     string `json:"label"`
+	Content   string `json:"content"`
+	Available bool   `json:"available"`
+}
+
+// RuntimeLogResponse 汇总脚本、sing-box 和 SmartDNS 的实时日志尾部。
+type RuntimeLogResponse struct {
+	GeneratedAt       int64             `json:"generated_at"`
+	ServiceRunning    bool              `json:"service_running"`
+	SingboxLogEnabled bool              `json:"singbox_log_enabled"`
+	SingboxLogLevel   string            `json:"singbox_log_level"`
+	Entries           []RuntimeLogEntry `json:"entries"`
+}
+
+// TrafficInterfaceResponse 是单个 Linux 网络接口的累计收发字节和速率。
+type TrafficInterfaceResponse struct {
+	Name    string  `json:"name"`
+	RxBytes uint64  `json:"rx_bytes"`
+	TxBytes uint64  `json:"tx_bytes"`
+	RxRate  float64 `json:"rx_rate"`
+	TxRate  float64 `json:"tx_rate"`
+}
+
+// TrafficStatsResponse 返回路由器接口级流量快照。它统计所有非 lo 接口，
+// 不是 sing-box 单独的按域名/按节点统计，因此页面会明确展示统计范围。
+type TrafficStatsResponse struct {
+	Available   bool                       `json:"available"`
+	GeneratedAt int64                      `json:"generated_at"`
+	IntervalMs  int64                      `json:"interval_ms"`
+	RxBytes     uint64                     `json:"rx_bytes"`
+	TxBytes     uint64                     `json:"tx_bytes"`
+	RxRate      float64                    `json:"rx_rate"`
+	TxRate      float64                    `json:"tx_rate"`
+	Interfaces  []TrafficInterfaceResponse `json:"interfaces"`
+	Scope       string                     `json:"scope"`
+	Note        string                     `json:"note"`
+}
+
+// RuleSourceStatus 描述一个远程规则源最近一次检查/下载结果。
+// URL 和 Target 均来自服务端固定白名单，不接受客户端传入地址。
+type RuleSourceStatus struct {
+	Key       string `json:"key"`
+	Group     string `json:"group"`
+	Label     string `json:"label"`
+	URL       string `json:"url"`
+	Target    string `json:"target"`
+	Method    string `json:"method"`
+	Available bool   `json:"available"`
+	Lines     int    `json:"lines"`
+	Bytes     int64  `json:"bytes"`
+	CheckedAt int64  `json:"checked_at"`
+	Message   string `json:"message"`
+}
+
+// RuleSourcesResponse 返回所有受支持规则源的可用性检查结果。
+type RuleSourcesResponse struct {
+	GeneratedAt int64              `json:"generated_at"`
+	Sources     []RuleSourceStatus `json:"sources"`
+	Note        string             `json:"note"`
+}
+
+// RuleUpdateResponse 返回一次规则更新的文件和配置应用状态。
+// 更新只写文件/重建配置，不启动或重启代理。
+type RuleUpdateResponse struct {
+	Group           string             `json:"group"`
+	UpdatedFiles    []string           `json:"updated_files"`
+	Sources         []RuleSourceStatus `json:"sources"`
+	ConfigApplied   bool               `json:"config_applied"`
+	RestartRequired bool               `json:"restart_required"`
+	Warning         string             `json:"warning,omitempty"`
+	Note            string             `json:"note"`
+}
+
+// ProxyCheckResponse 是对输入域名按当前总体模式和 sing-box 配置的规则预判。
+// 该结果不替代设备/MAC/IP 规则和实际链路验证。
+type ProxyCheckResponse struct {
+	Domain     string `json:"domain"`
+	Decision   string `json:"decision"`
+	Outbound   string `json:"outbound"`
+	Mode       string `json:"mode"`
+	Reason     string `json:"reason"`
+	Confidence string `json:"confidence"`
+}
+
+// PingNodeResponse 节点连通性测试结果。latency 为 TCP 建连耗时（毫秒）。
+type PingNodeResponse struct {
+	Tag     string `json:"tag"`
+	Latency int    `json:"latency"`
+	Success bool   `json:"success"`
+	Method  string `json:"method"`
 }
 
 // BaseConfigFull 基础配置（含DNS）的 API 视图，用于接口请求和响应
@@ -65,6 +153,30 @@ type BaseConfigFull struct {
 	DnsChina []string `json:"dnsChina"`
 	// DnsForeign 国际 DNS，固定两个
 	DnsForeign []string `json:"dnsForeign"`
-	// TcpFastOpen 是否启用 TCP Fast Open，0 禁用，1 仅启用客户端，3 启用客户端和服务端
-	TcpFastOpen int `json:"tcpFastOpen"`
+}
+
+// SubscriptionProfileView 订阅配置及最近一次同步状态。
+type SubscriptionProfileView struct {
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	URL                 string `json:"url"`
+	Enabled             bool   `json:"enabled"`
+	UpdateIntervalHours int    `json:"update_interval_hours"`
+	FetchMode           string `json:"fetch_mode"`
+	AutoApply           bool   `json:"auto_apply"`
+	AutoRestart         bool   `json:"auto_restart"`
+	LastAttempt         int64  `json:"last_attempt,omitempty"`
+	LastUpdated         int64  `json:"last_updated,omitempty"`
+	LastError           string `json:"last_error,omitempty"`
+	NodeCount           int    `json:"node_count"`
+}
+
+// SubscriptionRefreshResponse 订阅刷新结果。
+type SubscriptionRefreshResponse struct {
+	Profile         SubscriptionProfileView `json:"profile"`
+	Added           int                     `json:"added"`
+	Removed         int                     `json:"removed"`
+	ConfigApplied   bool                    `json:"config_applied"`
+	Restarted       bool                    `json:"restarted"`
+	RestartRequired bool                    `json:"restart_required"`
 }

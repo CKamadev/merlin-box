@@ -21,36 +21,16 @@ package handlers
 import (
 	"bufio"
 	"fmt"
+	"merlin-box-ui/global"
+	dbHelper "merlin-box-ui/helper/db"
+	httpHelper "merlin-box-ui/helper/http"
+	"merlin-box-ui/model/resp"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"time"
-
-	"github.com/LandDuck/merlin-box/global"
-	dbHelper "github.com/LandDuck/merlin-box/helper/db"
-	httpHelper "github.com/LandDuck/merlin-box/helper/http"
-	"github.com/LandDuck/merlin-box/model/resp"
 )
-
-// Delay 返回测速延时
-func Delay(response http.ResponseWriter, request *http.Request) {
-	// 测速
-	var domesticDelay = -1
-	var internationalDelay = -1
-	if global.CurrentEnv == global.EnvDev {
-		//internationalDelay = httpHelper.TestDelay("https://www.google.com", false)
-	} else {
-		domesticDelay = httpHelper.TestDelay("https://www.baidu.com", false)
-		internationalDelay = httpHelper.TestDelay("https://www.google.com", true)
-	}
-	httpHelper.ResponseSuccess(response, resp.DelayResponse{
-		DomesticDelay:      domesticDelay,
-		InternationalDelay: internationalDelay,
-	})
-}
 
 // Status 返回系统当前状态
 func Status(response http.ResponseWriter, request *http.Request) {
@@ -83,10 +63,21 @@ func Status(response http.ResponseWriter, request *http.Request) {
 		status = 1
 	}
 
+	// 测速
+	var domesticDelay = -1
+	var internationalDelay = -1
+	if global.CurrentEnv == global.EnvDev {
+		//internationalDelay = httpHelper.TestDelay("https://www.google.com", false)
+	} else {
+		domesticDelay = httpHelper.TestDelay("https://www.baidu.com", false)
+		internationalDelay = httpHelper.TestDelay("https://www.google.com", true)
+	}
 	httpHelper.ResponseSuccess(response, resp.StatusResponse{
-		WorkingDir: global.WorkingDir,
-		Duration:   duration,
-		Status:     status,
+		WorkingDir:         global.WorkingDir,
+		Duration:           duration,
+		Status:             status,
+		DomesticDelay:      domesticDelay,
+		InternationalDelay: internationalDelay,
 	})
 }
 
@@ -101,13 +92,14 @@ func runServiceScriptAsync(action string, args ...string) error {
 		return fmt.Errorf("另一个服务操作正在执行中，请稍后再试")
 	}
 
+	global.SetServiceLog("")
 	global.SetServiceRunning(true)
 
 	go func() {
 		defer global.SetServiceRunning(false)
 
 		commandArgs := append([]string{scriptPath, action}, args...)
-		cmd := exec.Command("bash", commandArgs...)
+		cmd := serviceShellCommand(commandArgs...)
 		cmd.Dir = global.WorkingDir
 
 		stdout, err := cmd.StdoutPipe()
@@ -159,7 +151,7 @@ func runServiceScriptAsync(action string, args ...string) error {
 		}()
 
 		if err := <-finished; err != nil {
-			global.AppendServiceLog("[error] 执行 " + action + " 失败: " + err.Error() + "\n" + strings.Join(args, " "))
+			global.AppendServiceLog("[error] 执行 " + action + " 失败: " + err.Error() + "\n")
 		}
 	}()
 
@@ -174,7 +166,7 @@ func runServiceScript(args ...string) (string, error) {
 	}
 
 	commandArgs := append([]string{scriptPath}, args...)
-	cmd := exec.Command("bash", commandArgs...)
+	cmd := serviceShellCommand(commandArgs...)
 	cmd.Dir = global.WorkingDir
 
 	output, err := cmd.CombinedOutput()
@@ -182,6 +174,18 @@ func runServiceScript(args ...string) (string, error) {
 		return "", fmt.Errorf("执行脚本失败: %w", err)
 	}
 	return string(output), nil
+}
+
+// serviceShellCommand ASUSWRT 默认只提供 busybox ash/sh，不能假设存在 bash。
+// 开发环境若有 bash 仍可回退使用；脚本本身带有 /bin/sh shebang。
+func serviceShellCommand(args ...string) *exec.Cmd {
+	if _, err := os.Stat("/bin/sh"); err == nil {
+		return exec.Command("/bin/sh", args...)
+	}
+	if shell, err := exec.LookPath("sh"); err == nil {
+		return exec.Command(shell, args...)
+	}
+	return exec.Command("bash", args...)
 }
 
 // Start 启动 merlin-box 服务，并异步返回脚本输出日志
@@ -209,7 +213,7 @@ func Stop(w http.ResponseWriter, r *http.Request) {
 
 // Restart 重启 merlin-box 服务，并异步返回脚本输出日志
 func Restart(w http.ResponseWriter, r *http.Request) {
-	//restart 1 1 0 0 0 #显式参数重启：IPv6 QUIC拦截 UDP 自身代理 TcpFastOpen
+	//restart 1 1 0 0 #显式参数重启：IPv6 QUIC拦截 UDP 自身代理
 	//读取db.json， 将 baseConfig 中的 值读过来，如果没有相关的值，使用上面的默认值
 	args, err := dbHelper.GetBaseConfigScriptArgs()
 	if err != nil {
@@ -223,51 +227,19 @@ func Restart(w http.ResponseWriter, r *http.Request) {
 	httpHelper.ResponseSuccess[any](w, nil)
 }
 
-// RestartUI 重启 merlin-box-ui 服务
-func RestartUI(w http.ResponseWriter, r *http.Request) {
-	if err := runServiceScriptAsync("server", "restart"); err != nil {
-		httpHelper.ResponseFailure(w, err.Error())
-		return
-	}
-	httpHelper.ResponseSuccess[any](w, nil)
-}
-
-// RemoteVersion 返回远程版本信息
-func RemoteVersion(w http.ResponseWriter, r *http.Request) {
-	output, err := runServiceScript("remote_version")
+// restartServiceAsync 供订阅刷新等内部操作复用；它只发起与页面“重启”相同的
+// 异步脚本操作，调用方可据此返回“重启已请求”而不阻塞 HTTP 请求。
+func restartServiceAsync() error {
+	args, err := dbHelper.GetBaseConfigScriptArgs()
 	if err != nil {
-		httpHelper.ResponseFailure(w, "获取远程版本信息失败: "+err.Error())
-		return
+		return fmt.Errorf("读取基础配置失败: %w", err)
 	}
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	var version string
-
-	// 匹配 x.y.z 形式的版本号
-	re := regexp.MustCompile(`\b(\d+\.\d+\.\d+)\b`)
-	matches := re.FindStringSubmatch(lines[len(lines)-1])
-
-	if len(matches) > 1 {
-		version = matches[1]
-	}
-	httpHelper.ResponseSuccess(w, version)
+	return runServiceScriptAsync("restart", args...)
 }
 
-// Update 更新 merlin-box 服务，并异步返回脚本输出日志
-func Update(w http.ResponseWriter, r *http.Request) {
-	if err := runServiceScriptAsync("update"); err != nil {
-		httpHelper.ResponseFailure(w, err.Error())
-		return
-	}
-	httpHelper.ResponseSuccess[any](w, nil)
-}
-
-// UpdateRules 更新规则文件，并异步返回脚本输出日志
-func UpdateRules(w http.ResponseWriter, r *http.Request) {
-	if err := runServiceScriptAsync("tool", "update_rules"); err != nil {
-		httpHelper.ResponseFailure(w, err.Error())
-		return
-	}
-	httpHelper.ResponseSuccess[any](w, nil)
+// GetServiceLog 返回最近一次脚本执行日志
+func GetServiceLog(w http.ResponseWriter, r *http.Request) {
+	httpHelper.ResponseSuccess(w, global.GetServiceLog())
 }
 
 // ShowDhcpClientList 返回 DHCP 客户端列表

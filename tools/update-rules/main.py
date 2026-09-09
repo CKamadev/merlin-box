@@ -168,6 +168,8 @@ def main():
     download("https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs", RES_DIR / "geoip-cn.srs")
     download("https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china.txt", RES_DIR / "china.txt")
     download("https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china6.txt", RES_DIR / "china6.txt")
+    # GFW 黑名单域名列表；保持为 SmartDNS/merlin-box 可直接读取的纯域名格式。
+    download("https://raw.githubusercontent.com/pexcn/daily/gh-pages/gfwlist/gfwlist.txt", RES_DIR / "gfw-site.txt")
     # singbox decompile srs files
     print("解压缩 srs 文件 ...")
     decompile_srs(RES_DIR / "geosite-cn.srs", RES_DIR / "geosite-cn.json")
@@ -211,6 +213,10 @@ def main():
         for ip in ip6_cidr:
             f.write(str(ip) + "\n")
     print(f"已写入 IPv6 数据到 {output_ip6_path}")
+
+    output_gfw_path = BASE_DIR / "../../res/gfw-site.txt"
+    shutil.copyfile(RES_DIR / "gfw-site.txt", output_gfw_path)
+    print(f"已写入 GFW 域名列表到 {output_gfw_path}")
 
 if __name__ == "__main__":
     main()

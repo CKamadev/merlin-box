@@ -23,15 +23,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"merlin-box-ui/global"
+	iprule "merlin-box-ui/helper/iprule"
+	logger "merlin-box-ui/helper/log"
+	dbModel "merlin-box-ui/model/db"
+	"merlin-box-ui/model/resp"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/LandDuck/merlin-box/global"
-	logger "github.com/LandDuck/merlin-box/helper/log"
-	dbModel "github.com/LandDuck/merlin-box/model/db"
-	"github.com/LandDuck/merlin-box/model/resp"
 )
 
 // ReadFile 读取数据库文件并解析为 dbModel.File 结构体
@@ -67,6 +67,8 @@ func CheckManager(username, password string) (bool, error) {
 
 // ChangeManagerPassword 修改指定管理员密码（明文会按 MD5 小写存储）
 func ChangeManagerPassword(username, password string) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	file, err := ReadFile()
 	if err != nil {
 		return err
@@ -87,11 +89,7 @@ func ChangeManagerPassword(username, password string) error {
 		return os.ErrNotExist
 	}
 
-	content, err := json.MarshalIndent(file, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(global.DbPath, content, 0o644)
+	return writeDatabase(file)
 }
 
 // GetDeviceControlConfig 获取设备控制配置
@@ -100,26 +98,40 @@ func GetDeviceControlConfig() (dbModel.DeviceInfo, error) {
 	if err != nil {
 		return dbModel.DeviceInfo{}, err
 	}
+	if file.Device.Mode == "" {
+		if mode, readErr := os.ReadFile(global.ResDir + "/device-mode"); readErr == nil {
+			file.Device.Mode = strings.TrimSpace(string(mode))
+		}
+	}
 	return file.Device, nil
 }
 
 // SaveDeviceControlConfig 保存设备控制配置
 func SaveDeviceControlConfig(deviceInfo dbModel.DeviceInfo) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	file, err := ReadFile()
 	if err != nil {
 		return err
 	}
-	file.Device = deviceInfo
 
-	content, err := json.MarshalIndent(file, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	//需要同步处理 global.ResDir 目录下的 device_blacklist.txt  和 device_whitelist.txt
-	//如果 trim 后结果为空，则删除文件；如果不为空，则写入文件
+	// 同步处理规则文件。显式 mode 用于避免同时填写黑白名单时产生歧义；
+	// mode 为空时保留旧版“按文件存在性判断”的兼容行为。
 	blacklistPath := global.ResDir + "/device_blacklist.txt"
 	whitelistPath := global.ResDir + "/device_whitelist.txt"
+	modePath := global.ResDir + "/device-mode"
+	mode := strings.ToLower(strings.TrimSpace(deviceInfo.Mode))
+	if mode == "all" {
+		deviceInfo.Blacklist = ""
+		deviceInfo.Whitelist = ""
+	}
+	if mode == "whitelist" {
+		deviceInfo.Blacklist = ""
+	}
+	if mode == "blacklist" {
+		deviceInfo.Whitelist = ""
+	}
+	file.Device = deviceInfo
 
 	if strings.TrimSpace(deviceInfo.Blacklist) == "" {
 		if err := os.Remove(blacklistPath); err != nil && !os.IsNotExist(err) {
@@ -139,34 +151,40 @@ func SaveDeviceControlConfig(deviceInfo dbModel.DeviceInfo) error {
 			logger.Warn("write whitelist file failed:", err)
 		}
 	}
+	if mode == "all" {
+		_ = os.Remove(modePath)
+	} else if mode == "whitelist" || mode == "blacklist" {
+		if err := os.WriteFile(modePath, []byte(mode+"\n"), 0o644); err != nil {
+			logger.Warn("write device mode failed:", err)
+		}
+	}
 
-	return os.WriteFile(global.DbPath, content, 0o644)
+	return writeDatabase(file)
+}
+
+// getIPConfig 获取 IP 控制配置
+func getIPConfig(file dbModel.Database, kind string) dbModel.IPControlInfo {
+	if kind == "ip4" {
+		return file.IP4
+	}
+	return file.IP6
+}
+
+// saveIPConfig 保存 IP 控制配置
+func saveIPConfig(file *dbModel.Database, kind string, ipInfo dbModel.IPControlInfo) {
+	if kind == "ip4" {
+		file.IP4 = ipInfo
+		return
+	}
+	file.IP6 = ipInfo
 }
 
 // syncConfigFile 同步配置文件到 res 目录
 func syncConfigFile(path string, content string) error {
-
 	if strings.TrimSpace(content) == "" {
-
-		//判断 path 在 DoNotDeleteFiles 列表中是否存在
-		exists := false
-		for _, f := range global.DoNotDeleteFiles {
-			if strings.HasSuffix(path, f) {
-				exists = true
-				break
-			}
-		}
-
-		if exists {
-			//如果在 DoNotDeleteFiles 列表中，不删除文件, 直接写入空内容
-			return os.WriteFile(path, []byte(content), 0o644)
-		}
-
-		//删除
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
-
 		return nil
 	}
 	return os.WriteFile(path, []byte(content), 0o644)
@@ -178,31 +196,58 @@ func GetIP4ControlConfig() (dbModel.IPControlInfo, error) {
 	if err != nil {
 		return dbModel.IPControlInfo{}, err
 	}
+	if file.IP4.Mode == "" {
+		if mode, readErr := os.ReadFile(global.ResDir + "/ip4-mode"); readErr == nil {
+			file.IP4.Mode = strings.TrimSpace(string(mode))
+		}
+	}
 	return file.IP4, nil
 }
 
 // SaveIP4ControlConfig 保存 IPv4 控制配置
 func SaveIP4ControlConfig(ipInfo dbModel.IPControlInfo) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	file, err := ReadFile()
-	if err != nil {
-		return err
-	}
-	file.IP4 = ipInfo
-
-	content, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
 		return err
 	}
 
 	whitelistPath := global.ResDir + "/ip4-whitelist.txt"
 	blacklistPath := global.ResDir + "/ip4-blacklist.txt"
-	if err := syncConfigFile(whitelistPath, ipInfo.Whitelist); err != nil {
+	modePath := global.ResDir + "/ip4-mode"
+	mode := strings.ToLower(strings.TrimSpace(ipInfo.Mode))
+	// `all` is the default split mode: preserve both lists so the runtime
+	// can send whitelist entries direct and blacklist entries through proxy.
+	if mode == "whitelist" {
+		ipInfo.Blacklist = ""
+	}
+	if mode == "blacklist" {
+		ipInfo.Whitelist = ""
+	}
+	normalizedWhitelist, err := iprule.Normalize(ipInfo.Whitelist, false)
+	if err != nil {
+		return fmt.Errorf("IPv4 白名单: %w", err)
+	}
+	normalizedBlacklist, err := iprule.Normalize(ipInfo.Blacklist, false)
+	if err != nil {
+		return fmt.Errorf("IPv4 黑名单: %w", err)
+	}
+	file.IP4 = ipInfo
+	if err := syncConfigFile(whitelistPath, normalizedWhitelist); err != nil {
 		logger.Warn("write IPv4 whitelist file failed:", err)
 	}
-	if err := syncConfigFile(blacklistPath, ipInfo.Blacklist); err != nil {
+	if err := syncConfigFile(blacklistPath, normalizedBlacklist); err != nil {
 		logger.Warn("write IPv4 blacklist file failed:", err)
 	}
-	return os.WriteFile(global.DbPath, content, 0o644)
+	if mode == "all" {
+		_ = os.Remove(modePath)
+	} else if mode == "whitelist" || mode == "blacklist" {
+		if err := os.WriteFile(modePath, []byte(mode+"\n"), 0o644); err != nil {
+			logger.Warn("write IPv4 mode file failed:", err)
+		}
+	}
+	return writeDatabase(file)
 }
 
 // GetIP6ControlConfig 获取 IPv6 控制配置
@@ -211,31 +256,58 @@ func GetIP6ControlConfig() (dbModel.IPControlInfo, error) {
 	if err != nil {
 		return dbModel.IPControlInfo{}, err
 	}
+	if file.IP6.Mode == "" {
+		if mode, readErr := os.ReadFile(global.ResDir + "/ip6-mode"); readErr == nil {
+			file.IP6.Mode = strings.TrimSpace(string(mode))
+		}
+	}
 	return file.IP6, nil
 }
 
 // SaveIP6ControlConfig 保存 IPv6 控制配置
 func SaveIP6ControlConfig(ipInfo dbModel.IPControlInfo) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	file, err := ReadFile()
-	if err != nil {
-		return err
-	}
-	file.IP6 = ipInfo
-
-	content, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
 		return err
 	}
 
 	whitelistPath := global.ResDir + "/ip6-whitelist.txt"
 	blacklistPath := global.ResDir + "/ip6-blacklist.txt"
-	if err := syncConfigFile(whitelistPath, ipInfo.Whitelist); err != nil {
+	modePath := global.ResDir + "/ip6-mode"
+	mode := strings.ToLower(strings.TrimSpace(ipInfo.Mode))
+	// `all` is the default split mode: preserve both lists so the runtime
+	// can send whitelist entries direct and blacklist entries through proxy.
+	if mode == "whitelist" {
+		ipInfo.Blacklist = ""
+	}
+	if mode == "blacklist" {
+		ipInfo.Whitelist = ""
+	}
+	normalizedWhitelist, err := iprule.Normalize(ipInfo.Whitelist, true)
+	if err != nil {
+		return fmt.Errorf("IPv6 白名单: %w", err)
+	}
+	normalizedBlacklist, err := iprule.Normalize(ipInfo.Blacklist, true)
+	if err != nil {
+		return fmt.Errorf("IPv6 黑名单: %w", err)
+	}
+	file.IP6 = ipInfo
+	if err := syncConfigFile(whitelistPath, normalizedWhitelist); err != nil {
 		logger.Warn("write IPv6 whitelist file failed:", err)
 	}
-	if err := syncConfigFile(blacklistPath, ipInfo.Blacklist); err != nil {
+	if err := syncConfigFile(blacklistPath, normalizedBlacklist); err != nil {
 		logger.Warn("write IPv6 blacklist file failed:", err)
 	}
-	return os.WriteFile(global.DbPath, content, 0o644)
+	if mode == "all" {
+		_ = os.Remove(modePath)
+	} else if mode == "whitelist" || mode == "blacklist" {
+		if err := os.WriteFile(modePath, []byte(mode+"\n"), 0o644); err != nil {
+			logger.Warn("write IPv6 mode file failed:", err)
+		}
+	}
+	return writeDatabase(file)
 }
 
 // GetDomainControlConfig 获取域名控制配置
@@ -249,34 +321,27 @@ func GetDomainControlConfig() (dbModel.DomainControlInfo, error) {
 
 // SaveDomainControlConfig 保存域名控制配置
 func SaveDomainControlConfig(domainInfo dbModel.DomainControlInfo) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	file, err := ReadFile()
 	if err != nil {
 		return err
 	}
 	file.Domain = domainInfo
 
-	content, err := json.MarshalIndent(file, "", "  ")
-	if err != nil {
-		return err
-	}
-
 	blacklistPath := global.ResDir + "/site-blacklist.txt"
 	blocklistPath := global.ResDir + "/site-blocklist.txt"
-	whitelistPath := global.ResDir + "/site-whitelist.txt"
-	hostsPath := global.ResDir + "/hosts.txt"
+	customWhitelistPath := global.ResDir + "/site-whitelist-custom.txt"
 	if err := syncConfigFile(blacklistPath, domainInfo.Blacklist); err != nil {
 		logger.Warn("write domain blacklist file failed:", err)
 	}
 	if err := syncConfigFile(blocklistPath, domainInfo.Blocklist); err != nil {
 		logger.Warn("write domain blocklist file failed:", err)
 	}
-	if err := syncConfigFile(whitelistPath, domainInfo.Whitelist); err != nil {
-		logger.Warn("write domain whitelist file failed:", err)
+	if err := syncConfigFile(customWhitelistPath, domainInfo.Whitelist); err != nil {
+		logger.Warn("write custom domain whitelist file failed:", err)
 	}
-	if err := syncConfigFile(hostsPath, domainInfo.Hostlist); err != nil {
-		logger.Warn("write hosts file failed:", err)
-	}
-	return os.WriteFile(global.DbPath, content, 0o644)
+	return writeDatabase(file)
 }
 
 // GetBaseConfig 获取基础配置（含DNS）
@@ -292,12 +357,13 @@ func GetBaseConfig() (resp.BaseConfigFull, error) {
 		RouteSelfProxy: file.BaseConfig.RouteSelfProxy,
 		DnsChina:       file.DNS.China,
 		DnsForeign:     file.DNS.Foreign,
-		TcpFastOpen:    file.BaseConfig.TcpFastOpen,
 	}, nil
 }
 
 // SaveBaseConfig 保存基础配置（含DNS）
 func SaveBaseConfig(config resp.BaseConfigFull) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	file, err := ReadFile()
 	if err != nil {
 		return err
@@ -307,18 +373,13 @@ func SaveBaseConfig(config resp.BaseConfigFull) error {
 		EnableUDP:      config.EnableUDP,
 		DisableQUIC:    config.DisableQUIC,
 		RouteSelfProxy: config.RouteSelfProxy,
-		TcpFastOpen:    config.TcpFastOpen,
 	}
 	file.DNS = dbModel.DNSInfo{
 		China:   config.DnsChina,
 		Foreign: config.DnsForeign,
 	}
 
-	content, err := json.MarshalIndent(file, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(global.DbPath, content, 0o644)
+	return writeDatabase(file)
 }
 
 const (
@@ -326,7 +387,6 @@ const (
 	defaultDisableQUIC    = 1
 	defaultEnableUDP      = 0
 	defaultRouteSelfProxy = 0
-	defaultTcpFastOpen    = 0
 )
 
 // GetBaseConfigScriptArgs 获取 start/restart 使用的基础配置脚本参数
@@ -342,7 +402,6 @@ func GetBaseConfigScriptArgs() ([]string, error) {
 			EnableUDP      *int `json:"enableUDP"`
 			DisableQUIC    *int `json:"disableQUIC"`
 			RouteSelfProxy *int `json:"routeSelfProxy"`
-			TcpFastOpen    *int `json:"tcpFastOpen"`
 		} `json:"baseConfig"`
 	}
 	if err := json.Unmarshal(content, &file); err != nil {
@@ -353,14 +412,12 @@ func GetBaseConfigScriptArgs() ([]string, error) {
 	disableQUIC := fallbackBinaryConfig(file.BaseConfig.DisableQUIC, defaultDisableQUIC)
 	enableUDP := fallbackBinaryConfig(file.BaseConfig.EnableUDP, defaultEnableUDP)
 	routeSelfProxy := fallbackBinaryConfig(file.BaseConfig.RouteSelfProxy, defaultRouteSelfProxy)
-	tcpFastOpen := fallbackBinaryConfig(file.BaseConfig.TcpFastOpen, defaultTcpFastOpen)
 
 	return []string{
 		strconv.Itoa(enableIPv6),
 		strconv.Itoa(disableQUIC),
 		strconv.Itoa(enableUDP),
 		strconv.Itoa(routeSelfProxy),
-		strconv.Itoa(tcpFastOpen),
 	}, nil
 }
 
@@ -383,50 +440,46 @@ func NodeTagExists(tag string) (bool, error) {
 
 // AppendNode 将节点原始 JSON 追加到节点列表并持久化
 func AppendNode(raw json.RawMessage) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	file, err := ReadFile()
 	if err != nil {
 		return err
 	}
-	file.Nodes = append(file.Nodes, raw)
-	content, err := json.MarshalIndent(file, "", "  ")
-	if err != nil {
+	var node map[string]any
+	if err := json.Unmarshal(raw, &node); err != nil {
 		return err
 	}
-	return os.WriteFile(global.DbPath, content, 0o644)
-}
-
-// UpdateNodeByTag 根据 tag 更新节点原始 JSON
-func UpdateNodeByTag(tag string, raw json.RawMessage) error {
-	file, err := ReadFile()
-	if err != nil {
-		return err
+	if _, ok := node["enabled"]; !ok {
+		node["enabled"] = true
 	}
-	found := false
-	for i, item := range file.Nodes {
-		var base struct {
-			Tag string `json:"tag"`
+	// 第一个节点自动成为默认节点；手工添加后无需再到数据库中补元数据。
+	hasDefault := false
+	for _, existing := range file.Nodes {
+		var meta struct {
+			IsDefault bool `json:"is_default"`
 		}
-		if err := json.Unmarshal(item, &base); err == nil && base.Tag == tag {
-			file.Nodes[i] = raw
-			found = true
+		if json.Unmarshal(existing, &meta) == nil && meta.IsDefault {
+			hasDefault = true
 			break
 		}
 	}
-	if !found {
-		return fmt.Errorf("node not found: %s", tag)
+	if !hasDefault {
+		node["is_default"] = true
 	}
-	content, err := json.MarshalIndent(file, "", "  ")
+	updated, err := json.Marshal(node)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(global.DbPath, content, 0o644)
+	file.Nodes = append(file.Nodes, updated)
+	return writeDatabase(file)
 }
 
 func fallbackBinaryConfig(value *int, defaultValue int) int {
 	if value == nil {
 		return defaultValue
 	}
-	if *value != 0 && *value != 1 && *value != 3 {
+	if *value != 0 && *value != 1 {
 		return defaultValue
 	}
 	return *value
@@ -457,29 +510,54 @@ func GetNodeList() ([]json.RawMessage, error) {
 
 // DeleteNode 删除指定 tag 的节点
 func DeleteNode(tag string) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	file, err := ReadFile()
 	if err != nil {
 		return err
 	}
+	found := false
+	removedDefault := false
 	newNodes := make([]json.RawMessage, 0, len(file.Nodes))
 	for _, raw := range file.Nodes {
 		var base struct {
-			Tag string `json:"tag"`
+			Tag       string `json:"tag"`
+			IsDefault bool   `json:"is_default"`
 		}
 		if err := json.Unmarshal(raw, &base); err != nil || base.Tag != tag {
 			newNodes = append(newNodes, raw)
+			continue
+		}
+		found = true
+		removedDefault = removedDefault || base.IsDefault
+	}
+	if !found {
+		return fmt.Errorf("node not found: %s", tag)
+	}
+	if removedDefault {
+		// 删除默认节点后自动把第一条剩余节点设为默认，避免运行配置落到
+		// 非确定的顺序，同时保持旧版本“至少一个默认节点”的语义。
+		for i, raw := range newNodes {
+			var node map[string]any
+			if json.Unmarshal(raw, &node) != nil {
+				continue
+			}
+			if _, ok := node["tag"].(string); !ok {
+				continue
+			}
+			node["is_default"] = true
+			newNodes[i], _ = json.Marshal(node)
+			break
 		}
 	}
 	file.Nodes = newNodes
-	content, err := json.MarshalIndent(file, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(global.DbPath, content, 0o644)
+	return writeDatabase(file)
 }
 
 // SetDefaultNode 将指定 tag 设为默认节点，其余节点 is_default 置为 false
 func SetDefaultNode(tag string) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	file, err := ReadFile()
 	if err != nil {
 		return err
@@ -494,12 +572,17 @@ func SetDefaultNode(tag string) error {
 		}
 		nodeTag, _ := node["tag"].(string)
 		if nodeTag == tag {
+			if enabled, ok := node["enabled"].(bool); ok && !enabled {
+				return fmt.Errorf("node is disabled: %s", tag)
+			}
+		}
+		if nodeTag == tag {
 			node["is_default"] = true
 			found = true
 		} else {
 			node["is_default"] = false
 		}
-		updated, err := json.MarshalIndent(node, "", "  ")
+		updated, err := json.Marshal(node)
 		if err != nil {
 			newNodes = append(newNodes, raw)
 			continue
@@ -510,11 +593,7 @@ func SetDefaultNode(tag string) error {
 		return fmt.Errorf("node not found: %s", tag)
 	}
 	file.Nodes = newNodes
-	content, err := json.MarshalIndent(file, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(global.DbPath, content, 0o644)
+	return writeDatabase(file)
 }
 
 // GetNodeByTag 根据 tag 获取节点原始 JSON
@@ -532,18 +611,4 @@ func GetNodeByTag(tag string) (json.RawMessage, error) {
 		}
 	}
 	return nil, fmt.Errorf("node not found: %s", tag)
-}
-
-// GetDefaultNode 获取默认节点原始 JSON
-func GetDefaultNode() (json.RawMessage, error) {
-	file, err := ReadFile()
-	if err != nil {
-		return nil, err
-	}
-	for _, raw := range file.Nodes {
-		if isDefaultNode(raw) {
-			return raw, nil
-		}
-	}
-	return nil, fmt.Errorf("default node not found")
 }

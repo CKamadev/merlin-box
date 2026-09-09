@@ -29,7 +29,13 @@ class NodeList extends React.Component {
     constructor(props) {
         super(props);
         this.state = {
-            nodeList: []
+            nodeList: [],
+            filter: "",
+            showDisabled: true,
+            selectedTag: "",
+            connectingTag: "",
+            pingingTag: "",
+            pingResults: {}
         };
     }
 
@@ -66,34 +72,88 @@ class NodeList extends React.Component {
         this.$http.sendPost({
             url: this.$config.apis.comm_loadNodeList,
             success: (res) => {
+                const nodeList = Array.isArray(res) ? res : [];
+                const currentDefault = nodeList.find((node) => node && node.is_default === true);
                 this.setState({
-                    nodeList: res || []
+                    nodeList,
+                    selectedTag: this.state.selectedTag && nodeList.some((node) => node && node.tag === this.state.selectedTag)
+                        ? this.state.selectedTag
+                        : currentDefault ? currentDefault.tag : ""
                 });
             }
         });
     }
 
     /**
-     * 设为默认节点
+     * 只在本地选择节点，不立即修改路由器配置。
      * @param {string} tag
      */
-    #setDefault(tag) {
-        this.$helper.showAlertLayer({
-            title: "操作提示",
-            content: "确认设为默认节点？",
-            onCancel: () => {
-                this.$helper.warning("已取消设为默认节点操作。");
-            },
-            onOk: () => {
+    #selectNode(tag) {
+        const node = this.state.nodeList.find((item) => item && item.tag === tag);
+        if (!node || node.enabled === false || this.state.connectingTag) return;
+        this.setState({selectedTag: tag});
+    }
+
+    /**
+     * 保存默认节点；只有代理原本在运行时才重启使其生效。
+     * @param {string} tag
+     * @param {boolean} wasRunning
+     */
+    #saveSelectedNode(tag, wasRunning) {
+        this.$http.sendPost({
+            url: this.$config.apis.comm_setDefaultNode,
+            data: {tag},
+            success: () => {
+                if (!wasRunning) {
+                    this.$helper.success("节点已保存；代理当前未运行，未自动启动。请回主页手动启动。");
+                    this.#loadNodeList();
+                    this.setState({connectingTag: ""});
+                    return;
+                }
                 this.$http.sendPost({
-                    url: this.$config.apis.comm_setDefaultNode,
-                    data: {tag},
+                    url: this.$config.apis.comm_restart,
                     success: () => {
+                        this.$helper.success("已提交连接请求，正在使用当前模式连接该节点。");
                         this.#loadNodeList();
-                        this.$helper.warning("已设为默认节点，重启代理后生效。");
-                    }
+                    },
+                    fail: (data) => {
+                        this.$helper.error(data && data.msg ? data.msg : "节点已保存，但代理重启失败，请到主页重试。");
+                        return true;
+                    },
+                    completed: () => this.setState({connectingTag: ""})
                 });
             },
+            fail: (data) => {
+                this.setState({connectingTag: ""});
+                this.$helper.error(data && data.msg ? data.msg : "设置节点失败。");
+                return true;
+            }
+        });
+    }
+
+    /**
+     * 将选中的节点设为默认节点。代理已停止时只保存配置，不会被意外启动。
+     */
+    #connectSelectedNode() {
+        const tag = this.state.selectedTag;
+        const node = this.state.nodeList.find((item) => item && item.tag === tag);
+        if (!node || node.enabled === false || this.state.connectingTag) return;
+
+        this.$helper.showAlertLayer({
+            title: "确认连接",
+            content: `确认连接到“${node.name || node.tag}”？代理运行中会沿用当前总体模式重启；如果代理已停止，只保存节点，不会自动启动。`,
+            onCancel: () => {
+                this.$helper.warning("已取消连接节点操作。");
+            },
+            onOk: () => {
+                this.setState({connectingTag: tag});
+                this.$http.sendPost({
+                    url: this.$config.apis.comm_status,
+                    success: (status) => this.#saveSelectedNode(tag, status && Number(status.status) === 1),
+                    // 无法确认运行状态时采用更安全的行为：只保存，不自动启动。
+                    fail: () => this.#saveSelectedNode(tag, false)
+                });
+            }
         });
     }
 
@@ -121,20 +181,62 @@ class NodeList extends React.Component {
         });
     }
 
-    /**
-     * 编辑节点
-     * @param tag
-     */
-    #editNode(tag) {
+    #setEnabled(node, enabled) {
         this.$http.sendPost({
-            url: this.$config.apis.comm_loadNode,
+            url: this.$config.apis.comm_setNodeEnabled,
+            data: {tag: node.tag, enabled},
+            success: () => {
+                this.$helper.success(enabled ? "节点已启用" : "节点已停用");
+                this.#loadNodeList();
+            }
+        });
+    }
+
+    /**
+     * 从路由器本机测试节点 TCP 建连延迟。
+     * 不发送代理认证数据，只验证节点地址和端口可达性。
+     */
+    #pingNode(node) {
+        if (!node || !node.tag || this.state.pingingTag) return;
+        const tag = node.tag;
+        this.setState((prev) => ({
+            pingingTag: tag,
+            pingResults: {...prev.pingResults, [tag]: {state: "loading"}}
+        }));
+        this.$http.sendPost({
+            url: this.$config.apis.comm_pingNode,
             data: {tag},
-            success: (data) => {
-                this.$helper.showAddNodeDialog({
-                    data,
-                    onOk: () => {
+            success: (result) => {
+                this.setState((prev) => ({
+                    pingResults: {...prev.pingResults, [tag]: {
+                        state: "success",
+                        latency: result && Number.isFinite(result.latency) ? result.latency : "--"
+                    }}
+                }));
+            },
+            fail: (data) => {
+                this.setState((prev) => ({
+                    pingResults: {...prev.pingResults, [tag]: {
+                        state: "error",
+                        error: data && data.msg ? data.msg : "测试失败"
+                    }}
+                }));
+                return true;
+            },
+            completed: () => this.setState({pingingTag: ""})
+        });
+    }
+
+    #editNode(node) {
+        this.$helper.showNodeEditDialog({
+            node,
+            onOk: (updated) => {
+                this.$http.sendPost({
+                    url: this.$config.apis.comm_updateNode,
+                    data: {old_tag: node.tag, data: JSON.stringify(updated)},
+                    success: () => {
+                        this.$helper.success("节点已更新，重启代理后生效。");
                         this.#loadNodeList();
-                        return true;
                     }
                 });
             }
@@ -146,33 +248,56 @@ class NodeList extends React.Component {
      */
     #renderCard(node) {
         const isDefault = node.is_default === true;
-        return <div key={node.tag} className={`node-card${isDefault ? ' node-active' : ''}`}>
-            <div className="node-top">
-                <div className={`node-icon${isDefault ? ' active' : ''}`}>
-                    <span/>
+        const enabled = node.enabled !== false;
+        const isSelected = this.state.selectedTag === node.tag;
+        const ping = this.state.pingResults[node.tag];
+        const pingText = !ping || ping.state === "loading"
+            ? (ping && ping.state === "loading" ? "Ping 测试中…" : "尚未测试")
+            : ping.state === "success" ? `TCP Ping ${ping.latency} ms` : ping.error;
+        return <div key={node.tag} className={`node-card${isDefault ? ' node-active' : ''}${isSelected ? ' node-selected' : ''}${enabled ? '' : ' node-disabled'}`}>
+            <label className="node-card-select">
+                <div className="node-top">
+                    <div className="node-heading">
+                        <div className={`node-icon${isDefault ? ' active' : ''}`}>
+                            <span/>
+                        </div>
+                        <div className="tags">
+                            {isDefault && <span className="node-tag">默认</span>}
+                            {isSelected && !isDefault && <span className="node-tag node-tag-selected">待连接</span>}
+                            {node.type && <span className="node-tag">{node.type}</span>}
+                            {!enabled && <span className="node-tag node-tag-muted">停用</span>}
+                        </div>
+                    </div>
+                    <span className="node-select-control">
+                        <input
+                            type="radio"
+                            name="merlinbox-node-selection"
+                            value={node.tag}
+                            checked={isSelected}
+                            disabled={!enabled || this.state.connectingTag !== ""}
+                            onChange={() => this.#selectNode(node.tag)}
+                        />
+                        <span>选择</span>
+                    </span>
                 </div>
-                <div className="tags">
-                    {isDefault && <span className="node-tag">默认</span>}
-                    {node.type && <span className="node-tag">{node.type}</span>}
-                </div>
-            </div>
-            <div className="node-name">{node.name}</div>
-            <div className="node-ip">{node.server}</div>
-            {!isDefault ?  <div className="node-actions">
-                <button className="node-action primary" onClick={() => this.#setDefault(node.tag)}>
-                    设为默认
+                <div className="node-name">{node.name}</div>
+                <div className="node-ip">{node.server}</div>
+                <div className={`node-ping${ping && ping.state ? ` ${ping.state}` : ""}`}>{pingText}</div>
+            </label>
+            <div className="node-actions">
+                <button className="node-action ping-action" disabled={this.state.pingingTag !== ""} onClick={() => this.#pingNode(node)}>
+                    {ping && ping.state === "loading" ? "测试中…" : "Ping"}
                 </button>
-                <button className="node-action primary" onClick={() => this.#editNode(node.tag)}>
+                <button className="node-action" onClick={() => this.#setEnabled(node, !enabled)}>
+                    {enabled ? "停用" : "启用"}
+                </button>
+                <button className="node-action" onClick={() => this.#editNode(node)}>
                     编辑
                 </button>
                 <button className="node-action" onClick={() => this.#deleteNode(node.tag)}>
                     删除
                 </button>
-            </div> : <div className="node-actions">
-                <button className="node-action primary" onClick={() => this.#editNode(node.tag)}>
-                    编辑
-                </button>
-            </div>}
+            </div>
         </div>;
     }
 
@@ -186,8 +311,32 @@ class NodeList extends React.Component {
                 <span className="section-icon"/>
                 <h2>节点列表</h2>
             </div>
+            <div className="node-toolbar">
+                <input className="node-filter" value={this.state.filter} placeholder="搜索节点名称、地址或类型" onChange={(e) => this.setState({filter: e.target.value})}/>
+                <label className="node-filter-toggle"><input type="checkbox" checked={this.state.showDisabled} onChange={(e) => this.setState({showDisabled: e.target.checked})}/> 显示停用节点</label>
+                <button className="node-refresh" onClick={() => this.#loadNodeList()}>刷新列表</button>
+            </div>
+            <div className="node-selection-bar">
+                <div className="node-selection-copy">
+                    <span className="node-selection-label">待连接节点</span>
+                    <strong>{(this.state.nodeList.find((node) => node && node.tag === this.state.selectedTag) || {}).name || "请选择一个可用节点"}</strong>
+                    <span className="node-selection-hint">运行中按当前模式重启；已停止则只保存节点</span>
+                </div>
+                <button
+                    className="node-connect-button"
+                    disabled={!this.state.selectedTag || this.state.connectingTag !== ""}
+                    onClick={() => this.#connectSelectedNode()}
+                >
+                    {this.state.connectingTag ? "连接中…" : "确认连接"}
+                </button>
+            </div>
             <div className="node-list">
-                {this.state.nodeList.map(node => this.#renderCard(node))}
+                {this.state.nodeList.filter(node => {
+                    if (!this.state.showDisabled && node.enabled === false) return false;
+                    const needle = this.state.filter.trim().toLowerCase();
+                    if (!needle) return true;
+                    return [node.name, node.server, node.type, node.source_name].filter(Boolean).join(" ").toLowerCase().includes(needle);
+                }).map(node => this.#renderCard(node))}
                 <div className="node-add" onClick={() => {
                     this.#addNode();
                 }}>

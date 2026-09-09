@@ -20,13 +20,15 @@ package validate
 
 import (
 	"encoding/json"
+	"errors"
+	httpHelper "merlin-box-ui/helper/http"
 	"net/http"
 	"regexp"
 
-	httpHelper "github.com/LandDuck/merlin-box/helper/http"
-
 	"github.com/go-playground/validator/v10"
 )
+
+const defaultJSONBodyLimit = 256 << 10
 
 var engine = validator.New()
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
@@ -51,7 +53,16 @@ func Struct(data any) error {
 func BindAndValidate[T any](response http.ResponseWriter, request *http.Request) (T, bool) {
 	var payload T
 
+	// All JSON APIs use a bounded body.  A malformed or unexpectedly large
+	// request must be rejected before encoding/json grows an unbounded buffer.
+	request.Body = http.MaxBytesReader(response, request.Body, defaultJSONBodyLimit)
 	if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
+		var sizeErr *http.MaxBytesError
+		if errors.As(err, &sizeErr) {
+			response.WriteHeader(http.StatusRequestEntityTooLarge)
+			httpHelper.ResponseFailure(response, "请求体超过 256 KiB 限制")
+			return payload, false
+		}
 		httpHelper.ResponseFailure(response, "请求体解析失败")
 		return payload, false
 	}

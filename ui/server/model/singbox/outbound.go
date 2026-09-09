@@ -18,7 +18,7 @@
 
 package singbox
 
-import "github.com/LandDuck/merlin-box/model/db"
+import "merlin-box-ui/model/db"
 
 // NaiveOutbound 出站配置结构体
 type NaiveOutbound struct {
@@ -30,7 +30,6 @@ type NaiveOutbound struct {
 	Quic        bool         `json:"quic"`
 	UdpOverTCP  bool         `json:"udp_over_tcp"`
 	TLS         db.TLSConfig `json:"tls"`
-	TcpFastOpen bool         `json:"tcp_fast_open"`
 	Tag         string       `json:"tag"`
 	RoutingMark int          `json:"routing_mark"`
 }
@@ -44,7 +43,6 @@ type ShadowsocksOutbound struct {
 	Password    string `json:"password"`
 	Network     string `json:"network,omitempty"`
 	UdpOverTCP  bool   `json:"udp_over_tcp"`
-	TcpFastOpen bool   `json:"tcp_fast_open"`
 	Tag         string `json:"tag"`
 	RoutingMark int    `json:"routing_mark"`
 }
@@ -60,7 +58,6 @@ type Hysteria2Outbound struct {
 	Network     string           `json:"network,omitempty"`
 	Obfs        db.Hysteria2Obfs `json:"obfs"`
 	Tls         db.Hysteria2Tls  `json:"tls"`
-	TcpFastOpen bool             `json:"tcp_fast_open"`
 	Tag         string           `json:"tag"`
 	RoutingMark int              `json:"routing_mark"`
 }
@@ -72,97 +69,18 @@ type AnytlsOutbound struct {
 	ServerPort  int          `json:"server_port"`
 	Password    string       `json:"password"`
 	Tls         db.TLSConfig `json:"tls"`
-	TcpFastOpen bool         `json:"tcp_fast_open"`
 	Tag         string       `json:"tag"`
 	RoutingMark int          `json:"routing_mark"`
 }
 
 // TrojanOutbound 出站配置结构体
 type TrojanOutbound struct {
-	Type        string              `json:"type"`
-	Server      string              `json:"server"`
-	ServerPort  int                 `json:"server_port"`
-	Password    string              `json:"password"`
-	Tls         db.TLSConfig        `json:"tls"`
-	Network     string              `json:"network,omitempty"`
-	TcpFastOpen bool                `json:"tcp_fast_open"`
-	Tag         string              `json:"tag"`
-	RoutingMark int                 `json:"routing_mark"`
-	Transport   *db.TransportConfig `json:"transport,omitempty"`
-}
-
-// VmessOutbound 出站配置结构体
-type VmessOutbound struct {
-	Type        string              `json:"type"`
-	Server      string              `json:"server"`
-	ServerPort  int                 `json:"server_port"`
-	UUID        string              `json:"uuid"`
-	AlterID     int                 `json:"alter_id,omitempty"`
-	Security    string              `json:"security,omitempty"`
-	Network     string              `json:"network,omitempty"`
-	Tls         *db.TLSConfig       `json:"tls,omitempty"`
-	TcpFastOpen bool                `json:"tcp_fast_open"`
-	Tag         string              `json:"tag"`
-	RoutingMark int                 `json:"routing_mark"`
-	Transport   *db.TransportConfig `json:"transport,omitempty"`
-}
-
-// TLSConfigWithReality 节点 TLS + Reality 配置结构体，Reality 可选
-type TLSConfigWithReality struct {
-	db.TLSConfig
-	Utls    *UTLSConfig       `json:"utls,omitempty"`
-	Reality *db.RealityConfig `json:"reality,omitempty"`
-}
-
-// UTLSConfig UTLS 配置结构体
-type UTLSConfig struct {
-	Enabled     bool   `json:"enabled"`
-	Fingerprint string `json:"fingerprint"`
-}
-
-// VlessOutbound 出站配置结构体
-type VlessOutbound struct {
-	Type        string                `json:"type"`
-	Server      string                `json:"server"`
-	ServerPort  int                   `json:"server_port"`
-	UUID        string                `json:"uuid"`
-	Flow        string                `json:"flow,omitempty"`
-	Network     string                `json:"network,omitempty"`
-	Tls         *TLSConfigWithReality `json:"tls,omitempty"`
-	TcpFastOpen bool                  `json:"tcp_fast_open"`
-	Tag         string                `json:"tag"`
-	RoutingMark int                   `json:"routing_mark"`
-	Transport   *db.TransportConfig   `json:"transport,omitempty"`
-}
-
-// TuicOutbound 出站配置结构体
-type TuicOutbound struct {
 	Type        string       `json:"type"`
 	Server      string       `json:"server"`
 	ServerPort  int          `json:"server_port"`
-	UUID        string       `json:"uuid"`
 	Password    string       `json:"password"`
-	Network     string       `json:"network,omitempty"`
 	Tls         db.TLSConfig `json:"tls"`
-	TcpFastOpen bool         `json:"tcp_fast_open"`
+	Network     string       `json:"network,omitempty"`
 	Tag         string       `json:"tag"`
 	RoutingMark int          `json:"routing_mark"`
-}
-
-// SnellOutbound 出站配置结构体
-type SnellOutbound struct {
-	Type        string `json:"type"`
-	Server      string `json:"server"`
-	ServerPort  int    `json:"server_port"`
-	Version     int    `json:"version"`
-	Psk         string `json:"psk,omitempty"`
-	UserKey     string `json:"userkey,omitempty"`
-	Reuse       bool   `json:"reuse"`
-	Mode        string `json:"mode,omitempty"`
-	ObfsMode    string `json:"obfs_mode,omitempty"`
-	ObfsHost    string `json:"obfs_host,omitempty"`
-	Network     string `json:"network,omitempty"`
-	TcpFastOpen bool   `json:"tcp_fast_open"`
-	Tag         string `json:"tag"`
-	RoutingMark int    `json:"routing_mark"`
 }

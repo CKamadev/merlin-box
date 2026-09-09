@@ -1,39 +1,88 @@
 {
-  "log": {
-    "disabled": true,
-    "level": "error",
-    "output": "logs/singbox-bin.log",
-    "timestamp": true
-  },
-  "inbounds": [
-    {
-      "type": "socks",
-      "tag": "socks-in",
-      "listen": "::",
-      "listen_port": 65001
+    "log": {
+        "disabled": true,
+        "level": "error",
+        "output": "logs/singbox-bin.log",
+        "timestamp": true
     },
-    {
-      "type": "tproxy",
-      "tag": "tproxy-in",
-      "listen": "::",
-      "listen_port": 65002
+    "dns": {
+        "servers": [
+            {
+                "type": "hosts",
+                "tag": "hosts-dns",
+                "predefined": {
+                    "xxx.xxx.net": "xxx.xxx.xxx.xxx or xxxx:xxxx:..."
+                }
+            }
+        ]
+    },
+    "inbounds": [
+        {
+            "type": "socks",
+            "tag": "socks-in",
+            "listen": "::",
+            "listen_port": 65101
+        },
+        {
+            "type": "tproxy",
+            "tag": "tproxy-in",
+            "listen": "::",
+            "listen_port": 65102
+        },
+        {
+            "type": "redirect",
+            "tag": "redirect-in",
+            "listen": "::",
+            "listen_port": 65103
+        }
+    ],
+    "outbounds": [
+        //NaiveProxy
+        {
+            "type": "naive",
+            "server": "xxx.xxx.net",
+            "server_port": 443,
+            "username": "user",
+            "password": "pwd",
+            //某些地区TCP（HTTP2）模式长时间连接可能会被限速，可用quic（HTTP3）模式解决但是quic模式速度慢。
+            //如果存在限速问题且有高速要求，建议使用hysteria2模式。
+            //"quic": true,
+            "tls": {
+                "enabled": true,
+                "server_name": "xxx.xxx.net"
+            },
+            "domain_resolver": {
+                "server": "hosts-dns"
+            },
+            "tag": "naive-01",
+            "routing_mark": 169
+        },
+        //Hysteria2
+        {
+            "type": "hysteria2",
+            "server": "xxx.xxx.net",
+            "server_port": 443,
+            "obfs": {
+                "type": "salamander",
+                "password": "password"
+            },
+            "password": "password",
+            "tls": {
+                "enabled": true,
+                "server_name": "xxx.xxx.net",
+                "alpn": [
+                    "h3"
+                ]
+            },
+            "domain_resolver": {
+                "server": "hosts-dns"
+            },
+            "tag": "hysteria2-01",
+            "routing_mark": 169
+        }
+    ],
+    "route": {
+        "rules": [],
+        "final": "naive-01"
     }
-  ],
-  "outbounds": [
-    {
-      "type": "shadowsocks",
-      "server": "6.6.6.6",
-      "server_port": 80,
-      "method": "2022-blake3-aes-128-gcm",
-      "password": "123456",
-      "udp_over_tcp": true,
-      "tcp_fast_open": false,
-      "tag": "d83c3d97-abd5-4785-87e1-61c8b24004b3",
-      "routing_mark": 169
-    }
-  ],
-  "route": {
-    "rules": [],
-    "final": "d83c3d97-abd5-4785-87e1-61c8b24004b3"
-  }
 }

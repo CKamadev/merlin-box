@@ -71,14 +71,107 @@ function isValidIPv6(ipAddress) {
     return parts.every((part) => /^[0-9A-Fa-f]{1,4}$/.test(part));
 }
 
+function isValidIPv4Wildcard(ipAddress) {
+    if (ipAddress === "*") {
+        return true;
+    }
+    const parts = ipAddress.split(".");
+    if (parts.length === 0 || parts.length > 4) {
+        return false;
+    }
+    let wildcardIndex = -1;
+    for (let index = 0; index < parts.length; index += 1) {
+        const part = parts[index];
+        if (part === "*") {
+            if (wildcardIndex < 0) {
+                wildcardIndex = index;
+            }
+            continue;
+        }
+        if (wildcardIndex >= 0 || !/^\d{1,3}$/.test(part) || Number(part) > 255) {
+            return false;
+        }
+    }
+    return wildcardIndex >= 0 || parts.length === 4;
+}
+
+function isValidIPv6Groups(groups) {
+    return groups.length > 0 && groups.length <= 7 && groups.every((part) => /^[0-9A-Fa-f]{1,4}$/.test(part));
+}
+
+function isValidIPv6Wildcard(ipAddress) {
+    if (ipAddress === "*") {
+        return true;
+    }
+    const firstWildcard = ipAddress.indexOf("*");
+    if (firstWildcard < 0 || (firstWildcard > 0 && ipAddress[firstWildcard - 1] !== ":")) {
+        return false;
+    }
+    const suffix = ipAddress.substring(firstWildcard + 1);
+    if (suffix.replace(/[:*]/g, "") !== "") {
+        return false;
+    }
+
+    let prefix = ipAddress.substring(0, firstWildcard);
+    if (prefix.endsWith("::")) {
+        const left = prefix.substring(0, prefix.length - 2);
+        if (left === "") {
+            return true;
+        }
+        return !left.includes("::") && isValidIPv6Groups(left.split(":"));
+    }
+    if (prefix.endsWith(":")) {
+        prefix = prefix.substring(0, prefix.length - 1);
+    }
+    if (prefix === "") {
+        return true;
+    }
+    if (prefix.includes("::")) {
+        const pieces = prefix.split("::");
+        if (pieces.length !== 2) {
+            return false;
+        }
+        const left = pieces[0] ? pieces[0].split(":") : [];
+        const right = pieces[1] ? pieces[1].split(":") : [];
+        return left.length + right.length < 8 &&
+            8 - left.length - right.length - 1 >= 1 &&
+            (left.length === 0 || isValidIPv6Groups(left)) &&
+            (right.length === 0 || isValidIPv6Groups(right));
+    }
+    return isValidIPv6Groups(prefix.split(":"));
+}
+
+function isValidCIDR(ipAddress, ipVersion) {
+    const separator = ipAddress.indexOf("/");
+    if (separator <= 0 || ipAddress.indexOf("/", separator + 1) >= 0) {
+        return false;
+    }
+    const address = ipAddress.substring(0, separator);
+    const prefix = ipAddress.substring(separator + 1);
+    if (!/^\d+$/.test(prefix)) {
+        return false;
+    }
+    const max = ipVersion === "ipv4" ? 32 : 128;
+    const prefixLength = Number(prefix);
+    return prefixLength >= 0 && prefixLength <= max &&
+        (ipVersion === "ipv4" ? isValidIPv4(address) : isValidIPv6(address));
+}
+
 function isValidIPAddress(ipAddress, ipVersion) {
+    const normalized = ipAddress.trim();
+    if (normalized.includes("/")) {
+        return isValidCIDR(normalized, ipVersion);
+    }
+    if (normalized.includes("*")) {
+        return ipVersion === "ipv4" ? isValidIPv4Wildcard(normalized) : isValidIPv6Wildcard(normalized);
+    }
     if (!ipAddress || ipAddress.trim() === "") {
         return false;
     }
     if (ipVersion === "ipv4") {
-        return isValidIPv4(ipAddress);
+        return isValidIPv4(normalized);
     }
-    return isValidIPv6(ipAddress);
+    return isValidIPv6(normalized);
 }
 
 /**
@@ -92,7 +185,8 @@ class IPControl extends React.Component {
             whitelistError: false,
             blacklistError: false,
             whitelist: "",
-            blacklist: ""
+            blacklist: "",
+            mode: "all"
         };
     }
 
@@ -134,7 +228,8 @@ class IPControl extends React.Component {
             success: (data) => {
                 this.setState({
                     whitelist: data.whitelist || "",
-                    blacklist: data.blacklist || ""
+                    blacklist: data.blacklist || "",
+                    mode: data.mode || ((data.whitelist || "") ? "whitelist" : ((data.blacklist || "") ? "blacklist" : "all"))
                 });
             }
         });
@@ -150,7 +245,8 @@ class IPControl extends React.Component {
             url: this.props.saveConfigApi,
             data: {
                 whitelist: this.state.whitelist,
-                blacklist: this.state.blacklist
+                blacklist: this.state.blacklist,
+                mode: this.state.mode
             },
             success: () => {
                 this.$helper.success("配置保存成功，重启服务生效。");
@@ -171,8 +267,18 @@ class IPControl extends React.Component {
                 <h2>{panelName}</h2>
             </div>
             <div className="device-hint">
-                <div>🚀 白名单 IP 会强制直连，不经过代理；⛔ 黑名单 IP 会强制走代理，且黑名单优先。</div>
-                <div>📝 支持使用 # 注释，允许空行；每行一个 IP，也可在 IP 后追加 # 注释。</div>
+                <div>🚀 中国地址默认直连，其余地址默认代理；白名单用于额外直连，黑名单用于强制代理。</div>
+                <div>📝 支持 IP、CIDR 和尾部 * 通配（如 192.168.*、2001:db8:*）；支持使用 # 注释和空行。</div>
+                <div>⚠️ * 只匹配连续的地址尾部，不能写在前缀中间（如 192.*.1.*）。</div>
+                <div>⚠️ 选择白名单模式会清空黑名单，选择黑名单模式会清空白名单；“默认分流”保留两类规则。</div>
+            </div>
+            <div className="device-mode-row">
+                <label>{version} 代理模式</label>
+                <select className="feature-input" value={this.state.mode} onChange={(e) => this.setState({mode: e.target.value})}>
+                    <option value="all">默认分流（白名单直连 + 黑名单强制代理）</option>
+                    <option value="whitelist">仅使用白名单直连</option>
+                    <option value="blacklist">仅使用黑名单强制代理</option>
+                </select>
             </div>
             <div className="device-config">
                 <div className="device-group">
@@ -181,7 +287,7 @@ class IPControl extends React.Component {
                     </label>
                     <textarea
                         className={`device-editor ${this.state.whitelistError ? "error" : ""}`}
-                        placeholder={this.props.version === "ipv4" ? "192.168.1.10\n10.0.0.1" : "2001:4860:4860::8888\n::1"}
+                        placeholder={this.props.version === "ipv4" ? "192.168.1.10\n192.168.*\n10.0.0.0/8" : "2001:4860:4860::8888\n2001:db8:*\n::1"}
                         value={this.state.whitelist}
                         onChange={(e) => {
                             this.state.whitelist = e.target.value;
@@ -198,7 +304,7 @@ class IPControl extends React.Component {
                     </label>
                     <textarea
                         className={`device-editor ${this.state.blacklistError ? "error" : ""}`}
-                        placeholder={this.props.version === "ipv4" ? "8.8.8.8\n1.1.1.1" : "2001:4860:4860::8888\n2606:4700:4700::1111"}
+                        placeholder={this.props.version === "ipv4" ? "8.8.8.8\n8.8.*\n1.1.1.1" : "2001:4860:4860::8888\n2606:4700:*\n2606:4700:4700::1111"}
                         value={this.state.blacklist}
                         onChange={(e) => {
                             this.state.blacklist = e.target.value;

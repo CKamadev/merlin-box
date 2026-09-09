@@ -20,9 +20,9 @@
 
 #=======================================================================
 # dnsmasq 配置文件后处理脚本
-# 1. 清理可能引发冲突的旧 DNS/DHCP 配置项
+# 1. 保留现有插件的 DNS/DHCP 配置，避免与 fancyss 互相覆盖
 # 2. 注入外部配置目录加载入口 (/jffs/configs/dnsmasq.d)
-# 3. 强制应用 DNS 劫持与优化配置
+# 3. 幂等地应用 merlin-box 需要的 DNS 监听/DHCP 配置
 #=======================================================================
 
 
@@ -31,11 +31,11 @@
 # 功能描述: 目标行不存在时才追加，存在则忽略
 #=======================================================================
 append_if_missing() {
-    LINE="$1"
-    FILE="$2"
+    local line="$1"
+    local file="$2"
 
-    if ! grep -Fqx -- "$LINE" "$FILE"; then
-        echo "$LINE" >> "$FILE"
+    if ! grep -Fqx -- "$line" "$file"; then
+        echo "$line" >> "$file"
     fi
 }
 
@@ -51,14 +51,8 @@ prepare(){
     # 1. 确保配置文件存在，防止空参数导致误操作
     [ ! -f "${CONFIG}" ] && return
 
-    # 2. 直接用 sed 删除指定行（如果不存在，sed 会自动忽略）
-    sed -i -e '/no-resolv/d' \
-           -e '/dhcp-script/d' \
-           -e '/servers-file/d' \
-           -e '/resolv-file/d' "${CONFIG}"
-
-    # 3. 用 grep 静默模式检查，如果没有 conf-dir= 则追加
-    if ! grep -q "conf-dir=" "${CONFIG}"; then
+    # 2. 仅补充 merlin-box 需要的配置，不删除 fancyss/其它插件的已有选项。
+    if ! grep -Eq '^[[:space:]]*conf-dir=' "${CONFIG}"; then
         echo "conf-dir=/jffs/configs/dnsmasq.d" >> "${CONFIG}"
     fi
 }
@@ -72,8 +66,8 @@ merlin_box_mod(){
     # 1. 确保配置文件存在
     [ ! -f "${CONFIG}" ] && return
 
-    # 2. 在配置文件首行插入 port=0，关闭 dnsmasq 默认的 DNS 监听端口
-    sed -i '1i\port=0' "${CONFIG}"
+    # 2. 关闭 dnsmasq 默认的 DNS 监听端口；按整行验重，避免重启时重复插入。
+    append_if_missing "port=0" "${CONFIG}"
 
     # 3. 注入 DHCP 选项（按整行验重；不存在才追加）
     append_if_missing "dhcp-option=option:dns-server,0.0.0.0" "${CONFIG}"

@@ -23,8 +23,22 @@
 
 # 日志
 readonly LOGFILE="/tmp/merlin-box-boot.log"
+readonly BOOT_SCRIPT_DIR="$(CDPATH= cd -- "$(dirname "$0")" 2>/dev/null && pwd)"
+BOOT_LOG_MAX_BYTES="${MB_BOOT_LOG_MAX_BYTES:-131072}"
+case "$BOOT_LOG_MAX_BYTES" in
+    ''|*[!0-9]*) BOOT_LOG_MAX_BYTES=131072 ;;
+esac
+[ "$BOOT_LOG_MAX_BYTES" -gt 0 ] 2>/dev/null || BOOT_LOG_MAX_BYTES=131072
+# 共享的 BusyBox 日志轮换函数。脚本在旧安装目录中运行时即使 helper
+# 暂时缺失，主流程仍可继续（仅跳过轮换）。
+if [ -r "$BOOT_SCRIPT_DIR/sh/log.sh" ]; then
+    . "$BOOT_SCRIPT_DIR/sh/log.sh"
+fi
 # merlin-box 根目录，脚本会自动修改
-readonly MD_ROOT_DIR="/jffs/xxxxxxx"
+readonly MD_ROOT_DIR="/jffs/merlin-box"
+# merlin-box.sh stop 会写入 disabled；没有 enabled 标记时，WAN 事件只
+# 记录日志而不自动接管 DNS/防火墙，避免用户手动关闭后又被拨号事件拉起。
+readonly WATCHDOG_ENABLED_FILE="/jffs/merlin-box-state/watchdog.enabled"
 # 安装时获取的系统年份
 readonly INSTALL_YEAR=2026
 # 并发锁
@@ -35,24 +49,17 @@ readonly FROM="${1:-wan_start}"
 readonly P1="${2:-0}"
 readonly P2="${3:-connected}"
 
-########################################
-# 从 JSON 文件中获取指定键的值，如果不存在则返回默认值
-########################################
-get_json_value() {
-    key="$1"
-    default="$2"
-    file="$3"
-
-    value=$(grep "\"$key\"" "$file" | head -n 1 | sed 's/.*:[[:space:]]*//' | sed 's/[[:space:],]*$//')
-
-    [ -n "$value" ] && echo "$value" || echo "$default"
-}
-
 #######################################
 # 日志记录函数
 #######################################
 log_msg() {
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" >> "$LOGFILE"
+    if command -v mb_rotate_log_file >/dev/null 2>&1; then
+        mb_rotate_log_file "$LOGFILE" "$BOOT_LOG_MAX_BYTES" >/dev/null 2>&1 || true
+    fi
+    printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOGFILE"
+    if command -v mb_rotate_log_file >/dev/null 2>&1; then
+        mb_rotate_log_file "$LOGFILE" "$BOOT_LOG_MAX_BYTES" >/dev/null 2>&1 || true
+    fi
     logger -t "merlin-box-boot" "$1"
 }
 
@@ -131,6 +138,11 @@ log_msg "收到触发事件: FROM=$FROM, P1=$P1, P2=$P2"
 # wan 连接事件触发，重新拨号后merlin-box重启
 if { [ "$FROM" = "wan_event" ] && [ "$P1" = "0" ] && [ "$P2" = "connected" ]; } || [ "$FROM" = "wan_start" ]; then
 
+    if [ ! -f "$WATCHDOG_ENABLED_FILE" ] || [ "$(sed -n '1p' "$WATCHDOG_ENABLED_FILE" 2>/dev/null)" != "enabled" ]; then
+        log_msg "merlin-box 未启用（缺少 enabled 标记），跳过 WAN 事件自动启动。"
+        exit 0
+    fi
+
     # 开始执行脚本
     lock
 
@@ -144,35 +156,25 @@ if { [ "$FROM" = "wan_event" ] && [ "$P1" = "0" ] && [ "$P2" = "connected" ]; } 
 
     if cd "$MD_ROOT_DIR"; then
         log_msg "已进入目录: $MD_ROOT_DIR，开始执行 ./merlin-box.sh restart"
-
-        # 判断当前目录下 db/db.json 文件是否存在，存在的话，先读配置，不存在直接执行重启命令
-        if [ -f "$MD_ROOT_DIR/db/db.json" ]; then
-          enableIPv6=$(get_json_value "enableIPv6" 1 "$MD_ROOT_DIR/db/db.json")
-          enableUDP=$(get_json_value "enableUDP" 0 "$MD_ROOT_DIR/db/db.json")
-          disableQUIC=$(get_json_value "disableQUIC" 1 "$MD_ROOT_DIR/db/db.json")
-          routeSelfProxy=$(get_json_value "routeSelfProxy" 0 "$MD_ROOT_DIR/db/db.json")
-          tcpFastOpen=$(get_json_value "tcpFastOpen" 0 "$MD_ROOT_DIR/db/db.json")
-          #显式参数重启：IPv6 QUIC拦截 UDP 自身代理 TCP快速打开
-          ./merlin-box.sh restart "$enableIPv6" "$disableQUIC" "$enableUDP" "$routeSelfProxy" "$tcpFastOpen" >> "$LOGFILE" 2>&1
-          EXIT_CODE=$?
-          log_msg "merlin-box 重启命令执行完毕 (退出码: $EXIT_CODE)"
-        else
-          log_msg "未检测到 db/db.json 文件，跳过配置读取，直接执行重启命令..."
-          ./merlin-box.sh restart >> "$LOGFILE" 2>&1
-          EXIT_CODE=$?
-          log_msg "merlin-box 重启命令执行完毕 (退出码: $EXIT_CODE)"
+        MB_WATCHDOG_PRESERVE_STATE=1 ./merlin-box.sh restart >> "$LOGFILE" 2>&1
+        EXIT_CODE=$?
+        if command -v mb_rotate_log_file >/dev/null 2>&1; then
+            mb_rotate_log_file "$LOGFILE" "$BOOT_LOG_MAX_BYTES" >/dev/null 2>&1 || true
         fi
+        log_msg "merlin-box 重启命令执行完毕 (退出码: $EXIT_CODE)"
 
         #检测 bin 目录下是否存在 merlin-box 文件，如果存在, 使用 ./merlin-box.sh server 启动 WEBUI 服务
         if [ -f "$MD_ROOT_DIR/bin/merlin-box" ]; then
             log_msg "检测到 bin 目录下存在 merlin-box 文件，准备启动 WEBUI 服务..."
             ./merlin-box.sh server >> "$LOGFILE" 2>&1
             EXIT_CODE=$?
+            if command -v mb_rotate_log_file >/dev/null 2>&1; then
+                mb_rotate_log_file "$LOGFILE" "$BOOT_LOG_MAX_BYTES" >/dev/null 2>&1 || true
+            fi
             log_msg "WEBUI 服务启动命令执行完毕 (退出码: $EXIT_CODE)"
         else
             log_msg "未检测到 bin 目录下的 merlin-box 文件，跳过 WEBUI 服务启动。"
         fi
-
     else
         log_msg "错误: 无法进入目录 $MD_ROOT_DIR，启动中断！"
     fi
