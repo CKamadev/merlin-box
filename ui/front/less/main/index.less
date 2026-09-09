@@ -685,6 +685,11 @@
     background: #7DD3FC;
   }
 
+  .node-tag-source {
+    color: #DCE2F7;
+    background: rgba(148, 163, 184, .32);
+  }
+
 
   .node-name {
     padding-top: 6px;
@@ -701,6 +706,15 @@
 
     font-size: 13px;
     line-height: 18px;
+  }
+
+  .node-source-line {
+    overflow: hidden;
+    color: rgba(190, 199, 212, .66);
+    font-size: 11px;
+    line-height: 16px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .node-ping {
@@ -1911,6 +1925,12 @@
     min-height: 42px;
   }
 
+  .home-main .node-web-url {
+    flex-basis: auto;
+    width: 100%;
+    min-height: 42px;
+  }
+
   .home-main .node-filter-toggle,
   .home-main .node-refresh {
     min-height: 40px;
@@ -1920,6 +1940,10 @@
 
   .home-main .node-refresh {
     justify-content: center;
+  }
+
+  .home-main .node-source-tabs {
+    margin-bottom: 12px;
   }
 
   .home-main .node-card {

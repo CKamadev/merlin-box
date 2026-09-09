@@ -2,8 +2,8 @@ package handlers
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	dbHelper "merlin-box-ui/helper/db"
 	httpHelper "merlin-box-ui/helper/http"
@@ -71,6 +71,32 @@ func GetSubscriptions(w http.ResponseWriter, r *http.Request) {
 		views = append(views, subscriptionView(profile, counts[profile.ID]))
 	}
 	httpHelper.ResponseSuccess(w, views)
+}
+
+// GetSubscriptionCapabilities 返回当前内置转换器明确支持的订阅格式、协议和传输。
+// 该列表与 tools.Sub2Box 的实现保持一致，避免用户在导入前猜测“链接转换”是否可用。
+func GetSubscriptionCapabilities(w http.ResponseWriter, r *http.Request) {
+	httpHelper.ResponseSuccess(w, resp.SubscriptionCapabilitiesResponse{
+		Formats: []string{
+			"URI 链接（每行一条）",
+			"Base64 编码的 URI 列表",
+			"Clash YAML（proxies）",
+		},
+		Protocols: []resp.SubscriptionProtocolCapability{
+			{Name: "Shadowsocks", URI: []string{"ss://"}, Clash: []string{"ss"}, Transports: []string{"TCP"}, Description: "支持常见加密方法和插件字段。"},
+			{Name: "VMess", URI: []string{"vmess://"}, Clash: []string{"vmess"}, Transports: []string{"TCP", "WebSocket", "gRPC"}, Description: "支持 TLS、WebSocket 和 gRPC 传输。"},
+			{Name: "VLESS", URI: []string{"vless://"}, Clash: []string{"vless"}, Transports: []string{"TCP", "WebSocket", "gRPC", "Reality"}, Description: "支持 TLS/Reality，以及 WebSocket/gRPC 传输。"},
+			{Name: "Trojan", URI: []string{"trojan://"}, Clash: []string{"trojan"}, Transports: []string{"TCP", "WebSocket", "gRPC"}, Description: "支持 TLS、WebSocket 和 gRPC 传输。"},
+			{Name: "AnyTLS", URI: []string{"anytls://"}, Clash: []string{"anytls"}, Transports: []string{"TLS"}, Description: "支持 AnyTLS URI 和 Clash 节点字段。"},
+			{Name: "Hysteria 2", URI: []string{"hysteria2://", "hy2://"}, Clash: []string{"hysteria2", "hy2"}, Transports: []string{"QUIC"}, Description: "支持 hysteria2/hy2 链接和 Clash 类型。"},
+			{Name: "TUIC", URI: []string{"tuic://"}, Clash: []string{"tuic"}, Transports: []string{"QUIC"}, Description: "支持 TUIC 链接和 Clash 类型。"},
+		},
+		Notes: []string{
+			"链接转换由路由器本地执行，未知协议或不支持的传输会逐条跳过。",
+			"当前不支持 SSR、ShadowsocksR 或需要额外外部转换器的格式。",
+			"同步会替换对应订阅来源的节点；保存或同步不会自动重启正在运行的代理。",
+		},
+	})
 }
 
 // SaveSubscription 新增或更新订阅配置，不会立即访问网络或重启服务。

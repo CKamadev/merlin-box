@@ -36,7 +36,7 @@ class Config {
             apiUrl = "https://edutest.retail.tencent.com/webapi/";//测试地址
         }*/
         this.data = {
-            version: "1.1.6",
+            version: "1.1.9",
             apiUrl: apiUrlByCurrentUrl
         }
     }

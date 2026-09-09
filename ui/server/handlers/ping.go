@@ -1,18 +1,20 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	dbHelper "merlin-box-ui/helper/db"
 	httpHelper "merlin-box-ui/helper/http"
 	validateHelper "merlin-box-ui/helper/validate"
-	"merlin-box-ui/model/req"
-	"merlin-box-ui/model/resp"
+	reqModel "merlin-box-ui/model/req"
+	respModel "merlin-box-ui/model/resp"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,15 +24,99 @@ const nodePingTimeout = 5 * time.Second
 // 这比 ICMP ping 更贴近代理节点实际端口可达性；它不发送协议认证数据，
 // 因而不会改变节点状态，也不会把密码暴露给测试逻辑。
 func PingNode(w http.ResponseWriter, r *http.Request) {
-	requestData, ok := validateHelper.BindAndValidate[req.PingNodeRequest](w, r)
+	requestData, ok := validateHelper.BindAndValidate[reqModel.PingNodeRequest](w, r)
 	if !ok {
 		return
 	}
-
-	raw, err := dbHelper.GetNodeByTag(strings.TrimSpace(requestData.Tag))
+	result, err := pingNodeLatency(r.Context(), strings.TrimSpace(requestData.Tag))
 	if err != nil {
-		httpHelper.ResponseFailure(w, "读取节点失败: "+err.Error())
+		httpHelper.ResponseFailure(w, result.Error)
 		return
+	}
+	httpHelper.ResponseSuccess(w, result)
+}
+
+// PingNodes 批量测试节点 TCP 建连延迟。采用固定并发上限，避免一键测试在
+// MTK 路由器上同时创建过多连接和 goroutine。
+func PingNodes(w http.ResponseWriter, r *http.Request) {
+	requestData, ok := validateHelper.BindAndValidate[reqModel.PingNodesRequest](w, r)
+	if !ok {
+		return
+	}
+	tags := make([]string, 0, len(requestData.Tags))
+	seen := make(map[string]struct{})
+	for _, rawTag := range requestData.Tags {
+		tag := strings.TrimSpace(rawTag)
+		if tag == "" {
+			continue
+		}
+		if _, exists := seen[tag]; exists {
+			continue
+		}
+		seen[tag] = struct{}{}
+		tags = append(tags, tag)
+	}
+	if len(tags) == 0 {
+		nodes, err := dbHelper.GetNodeList()
+		if err != nil {
+			httpHelper.ResponseFailure(w, "读取节点列表失败")
+			return
+		}
+		for _, raw := range nodes {
+			var meta struct {
+				Tag string `json:"tag"`
+			}
+			if json.Unmarshal(raw, &meta) != nil {
+				continue
+			}
+			tag := strings.TrimSpace(meta.Tag)
+			if tag == "" {
+				continue
+			}
+			if _, exists := seen[tag]; exists {
+				continue
+			}
+			seen[tag] = struct{}{}
+			tags = append(tags, tag)
+		}
+	}
+	if len(tags) > 128 {
+		httpHelper.ResponseFailure(w, "一次最多测试 128 个节点")
+		return
+	}
+
+	results := make([]respModel.PingNodeResponse, len(tags))
+	semaphore := make(chan struct{}, 4)
+	var waitGroup sync.WaitGroup
+	for index, tag := range tags {
+		waitGroup.Add(1)
+		go func(index int, tag string) {
+			defer waitGroup.Done()
+			semaphore <- struct{}{}
+			defer func() { <-semaphore }()
+			result, err := pingNodeLatency(r.Context(), tag)
+			if err != nil && result.Error == "" {
+				result.Error = err.Error()
+			}
+			results[index] = result
+		}(index, tag)
+	}
+	waitGroup.Wait()
+	httpHelper.ResponseSuccess(w, respModel.PingNodesResponse{Results: results})
+}
+
+// pingNodeLatency 执行单节点 TCP 建连测试，并返回适合批量接口展示的失败结果。
+func pingNodeLatency(ctx context.Context, tag string) (respModel.PingNodeResponse, error) {
+	result := respModel.PingNodeResponse{Tag: tag, Method: "tcp-connect"}
+	if tag == "" {
+		result.Error = "节点 tag 不能为空"
+		return result, fmt.Errorf("%s", result.Error)
+	}
+
+	raw, err := dbHelper.GetNodeByTag(tag)
+	if err != nil {
+		result.Error = "读取节点失败: " + err.Error()
+		return result, err
 	}
 	var node struct {
 		Tag        string `json:"tag"`
@@ -38,38 +124,36 @@ func PingNode(w http.ResponseWriter, r *http.Request) {
 		ServerPort int    `json:"server_port"`
 	}
 	if err := json.Unmarshal(raw, &node); err != nil {
-		httpHelper.ResponseFailure(w, "节点数据解析失败")
-		return
+		result.Error = "节点数据解析失败"
+		return result, err
 	}
 	server, err := normalizePingHost(node.Server)
 	if err != nil {
-		httpHelper.ResponseFailure(w, err.Error())
-		return
+		result.Error = err.Error()
+		return result, err
 	}
 	if node.ServerPort < 1 || node.ServerPort > 65535 {
-		httpHelper.ResponseFailure(w, "节点服务器端口不合法")
-		return
+		result.Error = "节点服务器端口不合法"
+		return result, fmt.Errorf("%s", result.Error)
 	}
 
 	target := net.JoinHostPort(server, strconv.Itoa(node.ServerPort))
 	started := time.Now()
 	dialer := net.Dialer{Timeout: nodePingTimeout}
-	conn, err := dialer.DialContext(r.Context(), "tcp", target)
+	conn, err := dialer.DialContext(ctx, "tcp", target)
 	latency := int(time.Since(started).Milliseconds())
 	if latency < 1 {
 		latency = 1
 	}
 	if err != nil {
-		httpHelper.ResponseFailure(w, fmt.Sprintf("TCP 建连失败（%s）", pingErrorMessage(err)))
-		return
+		result.Error = fmt.Sprintf("TCP 建连失败（%s）", pingErrorMessage(err))
+		return result, err
 	}
 	_ = conn.Close()
-	httpHelper.ResponseSuccess(w, resp.PingNodeResponse{
-		Tag:     node.Tag,
-		Latency: latency,
-		Success: true,
-		Method:  "tcp-connect",
-	})
+	result.Tag = node.Tag
+	result.Latency = latency
+	result.Success = true
+	return result, nil
 }
 
 func normalizePingHost(raw string) (string, error) {

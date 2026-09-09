@@ -102,6 +102,20 @@ type PingNodeRequest struct {
 	Tag string `json:"tag" validate:"required"`
 }
 
+// PingNodesRequest 批量请求从路由器测试多个节点的 TCP 连接延迟。
+// Tags 为空时由后端测试当前数据库中的全部节点；前端通常只传当前筛选页中的节点。
+type PingNodesRequest struct {
+	Tags []string `json:"tags,omitempty"`
+}
+
+// WebLatencyRequest 请求通过当前运行中的代理测试一个网站的 HTTP 首包延迟。
+// Tag 仅用于校验当前默认节点，避免把“当前代理”的结果误显示为任意未连接节点的结果。
+type WebLatencyRequest struct {
+	Tag      string `json:"tag,omitempty"`
+	URL      string `json:"url,omitempty" validate:"omitempty,max=2048"`
+	UseProxy *bool  `json:"use_proxy,omitempty"`
+}
+
 // SetNodeEnabledRequest 启用或停用单个节点。
 type SetNodeEnabledRequest struct {
 	Tag     string `json:"tag" validate:"required"`

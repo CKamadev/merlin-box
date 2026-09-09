@@ -137,6 +137,24 @@ type PingNodeResponse struct {
 	Latency int    `json:"latency"`
 	Success bool   `json:"success"`
 	Method  string `json:"method"`
+	Error   string `json:"error,omitempty"`
+}
+
+// PingNodesResponse 批量节点延迟测试结果。
+type PingNodesResponse struct {
+	Results []PingNodeResponse `json:"results"`
+}
+
+// WebLatencyResponse 网站 HTTP 延迟测试结果。
+type WebLatencyResponse struct {
+	Tag      string `json:"tag,omitempty"`
+	URL      string `json:"url"`
+	Latency  int    `json:"latency"`
+	Success  bool   `json:"success"`
+	UseProxy bool   `json:"use_proxy"`
+	Method   string `json:"method"`
+	Note     string `json:"note,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 // BaseConfigFull 基础配置（含DNS）的 API 视图，用于接口请求和响应
@@ -169,6 +187,22 @@ type SubscriptionProfileView struct {
 	LastUpdated         int64  `json:"last_updated,omitempty"`
 	LastError           string `json:"last_error,omitempty"`
 	NodeCount           int    `json:"node_count"`
+}
+
+// SubscriptionProtocolCapability 描述订阅转换器接受的 URI 和 Clash 类型。
+type SubscriptionProtocolCapability struct {
+	Name        string   `json:"name"`
+	URI         []string `json:"uri"`
+	Clash       []string `json:"clash"`
+	Transports  []string `json:"transports,omitempty"`
+	Description string   `json:"description"`
+}
+
+// SubscriptionCapabilitiesResponse 订阅输入格式和协议转换能力。
+type SubscriptionCapabilitiesResponse struct {
+	Formats   []string                         `json:"formats"`
+	Protocols []SubscriptionProtocolCapability `json:"protocols"`
+	Notes     []string                         `json:"notes"`
 }
 
 // SubscriptionRefreshResponse 订阅刷新结果。

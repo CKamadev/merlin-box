@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = "1.1.6",
+    [string]$Version = "1.1.9",
     [string]$OutputDirectory = "",
     [switch]$AutoStart
 )

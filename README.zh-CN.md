@@ -194,6 +194,7 @@ WEB UI、watchdog、图标和软件中心内嵌入口。`.asp` 只是软件中�
 - WEB UI 使用 ./merlin-box.sh server 启动，默认端口为 17808，可以启动时指定端口号：./merlin-box.sh server 17809；也支持 ./merlin-box.sh server start|stop|restart [port] 管理服务。直接访问 17808 端口时仍使用 admin/merlinbox 登录；从软件中心打开 Module_merlinbox.asp 时会以内嵌页面免登录进入。
 - 1.1.8 起内置 watchdog：每 30 秒检查 merlin-box 自己的 sing-box、SmartDNS 和 WebUI 进程；异常退出时按上次启动参数自恢复。为避免内存不足时反复拉起 sing-box，自动恢复默认每小时最多 3 次，间隔按 60/120/240 秒退避（上限 300 秒），达到上限后熔断，直到手动执行 `./merlin-box.sh watchdog reset` 或主动 `start/restart`。手动执行 `./merlin-box.sh stop` 会写入 disabled 标记并停止 watchdog，不会被自动重新启动。启动/恢复输出会限制在 `/tmp/merlin-box-boot.log` 约 128 KiB、`/tmp/merlinbox-start.log` 和 `/tmp/merlinbox-server.log` 约 128 KiB、watchdog 日志约 64 KiB。watchdog 同时以默认 5 分钟低频采样内存，写入 `/tmp/merlin-box-memory.log`（上限 128 KiB），记录 MemAvailable/Swap/OOM 计数以及 sing-box、SmartDNS、WebUI 的 RSS、虚拟内存和线程数；它复用已有 watchdog，不会新增常驻采样进程。可执行 `./merlin-box.sh watchdog sample` 手动立即采样，`MB_MEMORY_SAMPLE_INTERVAL`（最小 60 秒）、`MB_MEMORY_LOG_FILE` 和 `MB_MEMORY_LOG_MAX_BYTES` 可覆盖默认值。
 - 规则来源检查在校验完成后立即释放响应正文，规则行校验改为流式扫描并限制单行 64 KiB，降低更新/检查时的瞬时内存峰值；这些优化不会自动重启代理。
+- 1.1.9 新增订阅来源 Tab、订阅协议/链接转换能力说明，以及节点批量 TCP Ping 和通过当前默认节点的 Web 延迟测试。新增订阅保存后会自动同步节点但不自动重启；运行中的代理需要手动重启才会加载新配置。
 ---
 
 # ⚙️ 核心运行逻辑
@@ -333,7 +334,7 @@ chmod +x scripts/dnsmasq.postconf
 
 ### 软件中心离线安装（MTK）
 
-仓库中的 `dist/merlinbox_mtk_full_1.1.8.tar.gz` 是 KoolCenter 软件中心格式的离线包，适用于 MTK/aarch64 机型（包括 TX-AX6000）。升级时安装脚本会保留已有的 `db/db.json`、`res/` 用户规则和 `conf/config.json`，不会在安装阶段自动启动服务或接管 DNS/iptables；确认配置后再执行 `/jffs/merlin-box/merlin-box.sh start`。安装后软件中心的 merlinbox 图标会打开内嵌管理页面；图标会由安装脚本复制到 `/koolshare/res/icon-merlinbox.png`，版本同时写入模块本地字段和 `softcenter_module_merlinbox_version`，避免软件中心回退显示 0.1。该入口免 merlin-box 二次登录，但仅建议在可信 LAN 内使用。主页是唯一的代理启动/停止/重启入口；新增“实时日志”页会轮询 merlin-box、sing-box、SmartDNS 日志尾部，“流量监控”页会采样非 lo 路由器接口计数，并按当前规则预判网站出站。接口计数包含直连和代理流量，不是按网站拆分的精确统计。可使用 `tools/package_offline.ps1` 重新构建该包。`.asp` 是软件中心的展示页面文件，不能代替完整离线包单独安装。
+仓库中的 `dist/merlinbox_mtk_full_1.1.9.tar.gz` 是 KoolCenter 软件中心格式的离线包，适用于 MTK/aarch64 机型（包括 TX-AX6000）。升级时安装脚本会保留已有的 `db/db.json`、`res/` 用户规则和 `conf/config.json`，不会在安装阶段自动启动服务或接管 DNS/iptables；确认配置后再执行 `/jffs/merlin-box/merlin-box.sh start`。安装后软件中心的 merlinbox 图标会打开内嵌管理页面；图标会由安装脚本复制到 `/koolshare/res/icon-merlinbox.png`，版本同时写入模块本地字段和 `softcenter_module_merlinbox_version`，避免软件中心回退显示 0.1。该入口免 merlin-box 二次登录，但仅建议在可信 LAN 内使用。主页是唯一的代理启动/停止/重启入口；新增“实时日志”页会轮询 merlin-box、sing-box、SmartDNS 日志尾部，“流量监控”页会采样非 lo 路由器接口计数，并按当前规则预判网站出站。接口计数包含直连和代理流量，不是按网站拆分的精确统计。节点页面现在按订阅来源分组，并提供批量 TCP Ping 和通过当前默认节点的 Web 延迟测试。可使用 `tools/package_offline.ps1` 重新构建该包。`.asp` 是软件中心的展示页面文件，不能代替完整离线包单独安装。
 
 ---
 ## ▶️启动 UI 并初始化配置（WEB UI）

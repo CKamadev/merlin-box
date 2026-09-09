@@ -35,7 +35,12 @@ class NodeList extends React.Component {
             selectedTag: "",
             connectingTag: "",
             pingingTag: "",
-            pingResults: {}
+            pingResults: {},
+            batchPinging: false,
+            sourceTab: "all",
+            webUrl: "https://www.google.com/generate_204",
+            webTesting: false,
+            webResult: null
         };
     }
 
@@ -74,13 +79,49 @@ class NodeList extends React.Component {
             success: (res) => {
                 const nodeList = Array.isArray(res) ? res : [];
                 const currentDefault = nodeList.find((node) => node && node.is_default === true);
+                const sourceKeys = this.#sourceTabs(nodeList).map((tab) => tab.key);
                 this.setState({
                     nodeList,
                     selectedTag: this.state.selectedTag && nodeList.some((node) => node && node.tag === this.state.selectedTag)
                         ? this.state.selectedTag
-                        : currentDefault ? currentDefault.tag : ""
+                        : currentDefault ? currentDefault.tag : "",
+                    sourceTab: this.state.sourceTab === "all" || sourceKeys.includes(this.state.sourceTab) ? this.state.sourceTab : "all"
                 });
             }
+        });
+    }
+
+    #sourceKey(node) {
+        if (node && node.source_id) return `subscription:${node.source_id}`;
+        return "manual";
+    }
+
+    #sourceLabel(node) {
+        if (node && node.source_name) return node.source_name;
+        if (node && node.source_id) return `订阅 ${node.source_id}`;
+        return "手动节点";
+    }
+
+    #sourceTabs(nodes = this.state.nodeList) {
+        const tabs = [{key: "all", label: "全部", count: nodes.length}];
+        const groups = new Map();
+        (nodes || []).forEach((node) => {
+            if (!node) return;
+            const key = this.#sourceKey(node);
+            if (!groups.has(key)) groups.set(key, {key, label: this.#sourceLabel(node), count: 0});
+            groups.get(key).count += 1;
+        });
+        return tabs.concat(Array.from(groups.values()));
+    }
+
+    #filteredNodes() {
+        const needle = this.state.filter.trim().toLowerCase();
+        return this.state.nodeList.filter((node) => {
+            if (!node) return false;
+            if (!this.state.showDisabled && node.enabled === false) return false;
+            if (this.state.sourceTab !== "all" && this.#sourceKey(node) !== this.state.sourceTab) return false;
+            if (!needle) return true;
+            return [node.name, node.server, node.type, node.source_name, node.source_id].filter(Boolean).join(" ").toLowerCase().includes(needle);
         });
     }
 
@@ -197,7 +238,7 @@ class NodeList extends React.Component {
      * 不发送代理认证数据，只验证节点地址和端口可达性。
      */
     #pingNode(node) {
-        if (!node || !node.tag || this.state.pingingTag) return;
+        if (!node || !node.tag || this.state.pingingTag || this.state.batchPinging) return;
         const tag = node.tag;
         this.setState((prev) => ({
             pingingTag: tag,
@@ -224,6 +265,80 @@ class NodeList extends React.Component {
                 return true;
             },
             completed: () => this.setState({pingingTag: ""})
+        });
+    }
+
+    #pingAll() {
+        if (this.state.pingingTag || this.state.batchPinging) return;
+        const nodes = this.#filteredNodes().filter((node) => node && node.enabled !== false && node.tag);
+        if (nodes.length === 0) {
+            this.$helper.warning("当前筛选没有可测试的启用节点。");
+            return;
+        }
+        const tags = nodes.map((node) => node.tag);
+        this.setState((prev) => {
+            const pingResults = {...prev.pingResults};
+            tags.forEach((tag) => pingResults[tag] = {state: "loading"});
+            return {batchPinging: true, pingResults};
+        });
+        this.$http.sendPost({
+            url: this.$config.apis.comm_pingNodes,
+            data: {tags},
+            success: (result) => {
+                const results = result && Array.isArray(result.results) ? result.results : [];
+                this.setState((prev) => {
+                    const pingResults = {...prev.pingResults};
+                    results.forEach((item) => {
+                        if (!item || !item.tag) return;
+                        pingResults[item.tag] = item.success
+                            ? {state: "success", latency: item.latency}
+                            : {state: "error", error: item.error || "测试失败"};
+                    });
+                    return {pingResults};
+                });
+                const passed = results.filter((item) => item && item.success).length;
+                this.$helper.success(`批量 Ping 完成：${passed}/${tags.length} 个节点可达。`);
+            },
+            fail: (data) => {
+                this.$helper.error(data && data.msg ? data.msg : "批量 Ping 失败。" );
+                return true;
+            },
+            completed: () => this.setState({batchPinging: false})
+        });
+    }
+
+    #webLatency(node) {
+        if (this.state.webTesting) return;
+        const defaultNode = this.state.nodeList.find((item) => item && item.is_default === true);
+        if (node && !node.is_default) {
+            this.$helper.warning("网页延迟测试使用当前默认节点，请先确认连接到该节点。");
+            return;
+        }
+        if (!defaultNode) {
+            this.$helper.warning("请先选择并确认一个默认节点。");
+            return;
+        }
+        const url = this.state.webUrl.trim() || "https://www.google.com/generate_204";
+        this.setState({webTesting: true, webResult: {state: "loading", url}});
+        this.$http.sendPost({
+            url: this.$config.apis.comm_webLatency,
+            data: {tag: defaultNode.tag, url, use_proxy: true},
+            success: (result) => {
+                this.setState({webResult: {
+                    state: "success",
+                    url: result && result.url ? result.url : url,
+                    latency: result && Number.isFinite(result.latency) ? result.latency : "--",
+                    note: result && result.note ? result.note : ""
+                }});
+                this.$helper.success(`网页延迟 ${result && result.latency !== undefined ? result.latency : "--"} ms。`);
+            },
+            fail: (data) => {
+                const error = data && data.msg ? data.msg : "网页延迟测试失败。";
+                this.setState({webResult: {state: "error", url, error}});
+                this.$helper.error(error);
+                return true;
+            },
+            completed: () => this.setState({webTesting: false})
         });
     }
 
@@ -265,6 +380,7 @@ class NodeList extends React.Component {
                             {isDefault && <span className="node-tag">默认</span>}
                             {isSelected && !isDefault && <span className="node-tag node-tag-selected">待连接</span>}
                             {node.type && <span className="node-tag">{node.type}</span>}
+                            <span className="node-tag node-tag-source">{this.#sourceLabel(node)}</span>
                             {!enabled && <span className="node-tag node-tag-muted">停用</span>}
                         </div>
                     </div>
@@ -282,11 +398,15 @@ class NodeList extends React.Component {
                 </div>
                 <div className="node-name">{node.name}</div>
                 <div className="node-ip">{node.server}</div>
+                {node.source_id && <div className="node-source-line">来源：{node.source_name || node.source_id}</div>}
                 <div className={`node-ping${ping && ping.state ? ` ${ping.state}` : ""}`}>{pingText}</div>
             </label>
             <div className="node-actions">
-                <button className="node-action ping-action" disabled={this.state.pingingTag !== ""} onClick={() => this.#pingNode(node)}>
+                <button className="node-action ping-action" disabled={this.state.pingingTag !== "" || this.state.batchPinging} onClick={() => this.#pingNode(node)}>
                     {ping && ping.state === "loading" ? "测试中…" : "Ping"}
+                </button>
+                <button className="node-action web-action" disabled={!isDefault || this.state.webTesting || this.state.batchPinging} title={!isDefault ? "网页测试使用当前默认节点" : "测试当前默认节点访问网页的延迟"} onClick={() => this.#webLatency(node)}>
+                    {this.state.webTesting && isDefault ? "Web 测试中…" : "Web"}
                 </button>
                 <button className="node-action" onClick={() => this.#setEnabled(node, !enabled)}>
                     {enabled ? "停用" : "启用"}
@@ -314,8 +434,19 @@ class NodeList extends React.Component {
             <div className="node-toolbar">
                 <input className="node-filter" value={this.state.filter} placeholder="搜索节点名称、地址或类型" onChange={(e) => this.setState({filter: e.target.value})}/>
                 <label className="node-filter-toggle"><input type="checkbox" checked={this.state.showDisabled} onChange={(e) => this.setState({showDisabled: e.target.checked})}/> 显示停用节点</label>
+                <button className="node-refresh node-batch-button" disabled={this.state.batchPinging || this.state.pingingTag !== ""} onClick={() => this.#pingAll()}>{this.state.batchPinging ? "Ping 测试中…" : "一键 Ping"}</button>
+                <input className="node-web-url" value={this.state.webUrl} placeholder="网页测试地址（默认 Google 204）" onChange={(e) => this.setState({webUrl: e.target.value})}/>
+                <button className="node-refresh node-web-button" disabled={this.state.webTesting || this.state.batchPinging} onClick={() => this.#webLatency()}>{this.state.webTesting ? "Web 测试中…" : "Web 延迟"}</button>
                 <button className="node-refresh" onClick={() => this.#loadNodeList()}>刷新列表</button>
             </div>
+            <div className="node-source-tabs" role="tablist" aria-label="订阅来源">
+                {this.#sourceTabs().map((tab) => <button key={tab.key} role="tab" aria-selected={this.state.sourceTab === tab.key} className={`node-source-tab${this.state.sourceTab === tab.key ? " active" : ""}`} onClick={() => this.setState({sourceTab: tab.key})}>{tab.label} <span>{tab.count}</span></button>)}
+            </div>
+            {this.state.webResult && <div className={`node-web-result ${this.state.webResult.state}`}>
+                {this.state.webResult.state === "loading" && `正在通过默认节点测试 ${this.state.webResult.url}…`}
+                {this.state.webResult.state === "success" && `网页延迟：${this.state.webResult.latency} ms · ${this.state.webResult.url}${this.state.webResult.note ? ` · ${this.state.webResult.note}` : ""}`}
+                {this.state.webResult.state === "error" && `网页测试失败：${this.state.webResult.error}`}
+            </div>}
             <div className="node-selection-bar">
                 <div className="node-selection-copy">
                     <span className="node-selection-label">待连接节点</span>
@@ -331,12 +462,8 @@ class NodeList extends React.Component {
                 </button>
             </div>
             <div className="node-list">
-                {this.state.nodeList.filter(node => {
-                    if (!this.state.showDisabled && node.enabled === false) return false;
-                    const needle = this.state.filter.trim().toLowerCase();
-                    if (!needle) return true;
-                    return [node.name, node.server, node.type, node.source_name].filter(Boolean).join(" ").toLowerCase().includes(needle);
-                }).map(node => this.#renderCard(node))}
+                {this.#filteredNodes().map(node => this.#renderCard(node))}
+                {this.#filteredNodes().length === 0 && <div className="node-empty">当前来源或搜索条件下没有节点。</div>}
                 <div className="node-add" onClick={() => {
                     this.#addNode();
                 }}>

@@ -3,7 +3,7 @@
 # merlin-box MTK offline installer for ASUSWRT/KoolCenter Software Center.
 
 MODULE="merlinbox"
-VERSION="1.1.8"
+VERSION="1.1.9"
 DEST="/jffs/merlin-box"
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" 2>/dev/null && pwd)
 PRESERVED_DB="/tmp/merlinbox-db.$$"
