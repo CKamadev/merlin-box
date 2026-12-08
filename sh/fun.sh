@@ -654,7 +654,7 @@ start_singbox() {
     local SINGBOX_LOG="${CUR_DIR}/logs/sing-box.log"
     local SINGBOX_PID_FILE="${MB_SINGBOX_PID_FILE:-/tmp/merlin-box-singbox.pid}"
     local SINGBOX_LOG_MAX_BYTES="${MB_SINGBOX_LOG_MAX_BYTES:-65536}"
-    local singbox_gomemlimit="${MB_SINGBOX_GOMEMLIMIT:-}"
+    local singbox_gomemlimit="${MB_SINGBOX_GOMEMLIMIT:-80MiB}"
     local singbox_gogc="${MB_SINGBOX_GOGC:-}"
     local launched_pid actual_pid
 
@@ -1126,8 +1126,19 @@ apply_access_rules4_redirect() {
 # MTK 无 TPROXY 时的 LAN TCP 透明代理。规则顺序保持与 TPROXY 路径
 # 一致：设备例外 → 私网直连 → IP 黑名单强制代理 → 中国/自定义白名单
 # 直连 → 访问控制 → 默认策略。
+# 尝试开启内核 conntrack 字节计数，便于流量监控展示单机实时速率与流量。
+# 失败时静默忽略，绝不阻断代理启动。
+enable_conntrack_accounting() {
+    if [ -w /proc/sys/net/netfilter/nf_conntrack_acct ]; then
+        printf '1\n' > /proc/sys/net/netfilter/nf_conntrack_acct 2>/dev/null || true
+    elif which sysctl >/dev/null 2>&1; then
+        sysctl -w net.netfilter.nf_conntrack_acct=1 >/dev/null 2>&1 || true
+    fi
+}
+
 setup_lan_redirect() {
     print_line "setting up lan tcp redirect fallback"
+    enable_conntrack_accounting
 
     local access_default_mode="proxy"
     if [ -f "${MB_ACCESS_DEFAULT_MODE_FILE}" ]; then
@@ -1237,6 +1248,7 @@ setup_lan_tproxy()
         return $?
     fi
     print_line "setting up lan tproxy and quic block"
+    enable_conntrack_accounting
 
     local access_default_mode="proxy"
     if [ -f "${MB_ACCESS_DEFAULT_MODE_FILE}" ]; then

@@ -118,6 +118,8 @@ MB_DISABLE_QUIC_FROM_LAN=1
 MB_ENABLE_UDP=0
 # 是否启用路由自身代理 (0 DISABLE, 1 ENABLE)。需要 singbox 的 inbound 配置中有 redirect
 MB_ENABLE_ONESELF_PROXY=0
+# sing-box Go 堆内存软上限（默认 80MiB，可在命令行传 MB_SINGBOX_GOMEMLIMIT=off 或其它值覆盖）
+MB_SINGBOX_GOMEMLIMIT="${MB_SINGBOX_GOMEMLIMIT:-80MiB}"
 
 # 引入fun.sh脚本, ./sh/fun.sh
 if [ -f "$CUR_DIR/sh/fun.sh" ]; then

@@ -28,6 +28,7 @@ export default {
     comm_service_log: 'api/service_log',
     comm_runtime_log: 'api/runtime_log',
     comm_traffic_stats: 'api/traffic_stats',
+    comm_traffic_stats_reset: 'api/traffic_stats_reset',
     comm_proxy_check: 'api/proxy_check',
     comm_showDhcpClientList: 'api/show_dhcp_client_list',
     comm_getDeviceControlConfig: 'api/get_device_control_config',

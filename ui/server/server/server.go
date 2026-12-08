@@ -62,6 +62,7 @@ func startHTTPServer(port int) {
 				SameSite: http.SameSiteLaxMode,
 			})
 		}
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFile(w, r, filepath.Join(staticDir, "index.html"))
 	})
 	router.Handle("/*", http.FileServer(http.Dir(staticDir)))
@@ -89,6 +90,7 @@ func startHTTPServer(port int) {
 	router.Get("/api/ws/log", handlers.LogWS)
 	router.Post("/api/runtime_log", handlers.GetRuntimeLog)
 	router.Post("/api/traffic_stats", handlers.GetTrafficStats)
+	router.Post("/api/traffic_stats_reset", handlers.ResetTrafficStats)
 	router.Post("/api/proxy_check", handlers.ProxyCheck)
 	router.Post("/api/show_dhcp_client_list", handlers.ShowDhcpClientList)
 	router.Post("/api/add_node", handlers.AddNode)

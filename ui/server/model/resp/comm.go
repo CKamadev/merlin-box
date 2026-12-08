@@ -64,25 +64,73 @@ type RuntimeLogResponse struct {
 // TrafficInterfaceResponse 是单个 Linux 网络接口的累计收发字节和速率。
 type TrafficInterfaceResponse struct {
 	Name    string  `json:"name"`
+	Role    string  `json:"role,omitempty"`
+	Label   string  `json:"label,omitempty"`
+	Idle    bool    `json:"idle"`
 	RxBytes uint64  `json:"rx_bytes"`
 	TxBytes uint64  `json:"tx_bytes"`
 	RxRate  float64 `json:"rx_rate"`
 	TxRate  float64 `json:"tx_rate"`
 }
 
-// TrafficStatsResponse 返回路由器接口级流量快照。它统计所有非 lo 接口，
-// 不是 sing-box 单独的按域名/按节点统计，因此页面会明确展示统计范围。
+// TrafficDeviceResponse 描述局域网单台设备的代理/直连活跃状态与流量统计。
+type TrafficDeviceResponse struct {
+	IP            string  `json:"ip"`
+	MAC           string  `json:"mac,omitempty"`
+	Name          string  `json:"name,omitempty"`
+	ProxyConns    int     `json:"proxy_conns"`
+	DirectConns   int     `json:"direct_conns"`
+	ProxyRxBytes  uint64  `json:"proxy_rx_bytes"`
+	ProxyTxBytes  uint64  `json:"proxy_tx_bytes"`
+	ProxyRxRate   float64 `json:"proxy_rx_rate"`
+	ProxyTxRate   float64 `json:"proxy_tx_rate"`
+	DirectRxBytes uint64  `json:"direct_rx_bytes"`
+	DirectTxBytes uint64  `json:"direct_tx_bytes"`
+}
+
+// TrafficMemoryProcessResponse 描述核心进程的内存和线程占用。
+type TrafficMemoryProcessResponse struct {
+	Name    string `json:"name"`
+	RSSKB   uint64 `json:"rss_kb"`
+	Threads int    `json:"threads"`
+	Alive   bool   `json:"alive"`
+}
+
+// TrafficMemoryResponse 返回路由器实时内存占用与压力状态。
+type TrafficMemoryResponse struct {
+	Available    bool                           `json:"available"`
+	TotalKB      uint64                         `json:"total_kb"`
+	FreeKB       uint64                         `json:"free_kb"`
+	AvailableKB  uint64                         `json:"available_kb"`
+	ShmemKB      uint64                         `json:"shmem_kb"`
+	SlabKB       uint64                         `json:"slab_kb"`
+	SUnreclaimKB uint64                         `json:"sunreclaim_kb"`
+	Pressure     string                         `json:"pressure"`
+	WarnKB       uint64                         `json:"warn_kb"`
+	CriticalKB   uint64                         `json:"critical_kb"`
+	Processes    []TrafficMemoryProcessResponse `json:"processes,omitempty"`
+}
+
+// TrafficStatsResponse 返回路由器主出口接口流量、网卡明细、单机代理统计与实时内存快照。
 type TrafficStatsResponse struct {
-	Available   bool                       `json:"available"`
-	GeneratedAt int64                      `json:"generated_at"`
-	IntervalMs  int64                      `json:"interval_ms"`
-	RxBytes     uint64                     `json:"rx_bytes"`
-	TxBytes     uint64                     `json:"tx_bytes"`
-	RxRate      float64                    `json:"rx_rate"`
-	TxRate      float64                    `json:"tx_rate"`
-	Interfaces  []TrafficInterfaceResponse `json:"interfaces"`
-	Scope       string                     `json:"scope"`
-	Note        string                     `json:"note"`
+	Available        bool                       `json:"available"`
+	GeneratedAt      int64                      `json:"generated_at"`
+	IntervalMs       int64                      `json:"interval_ms"`
+	ResetAt          int64                      `json:"reset_at,omitempty"`
+	PrimaryInterface string                     `json:"primary_interface,omitempty"`
+	PrimaryLabel     string                     `json:"primary_label,omitempty"`
+	RxBytes          uint64                     `json:"rx_bytes"`
+	TxBytes          uint64                     `json:"tx_bytes"`
+	RxRate           float64                    `json:"rx_rate"`
+	TxRate           float64                    `json:"tx_rate"`
+	Interfaces       []TrafficInterfaceResponse `json:"interfaces"`
+	Scope            string                     `json:"scope"`
+	Note             string                     `json:"note"`
+	DevicesAvailable bool                       `json:"devices_available"`
+	DeviceAccounting bool                       `json:"device_accounting"`
+	DeviceNote       string                     `json:"device_note,omitempty"`
+	Devices          []TrafficDeviceResponse    `json:"devices,omitempty"`
+	Memory           *TrafficMemoryResponse     `json:"memory,omitempty"`
 }
 
 // RuleSourceStatus 描述一个远程规则源最近一次检查/下载结果。

@@ -1678,6 +1678,333 @@
     text-align: center !important;
   }
 
+  .traffic-idle-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--mb-text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .traffic-chart-card {
+    margin-top: 12px;
+    padding: 12px 14px 10px;
+    background: var(--mb-card);
+    border: 1px solid var(--mb-border-soft);
+    border-radius: 9px;
+  }
+
+  .traffic-chart-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+    font-size: 11px;
+  }
+
+  .traffic-chart-legend {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--mb-text-secondary);
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+
+      i {
+        display: inline-block;
+        width: 10px;
+        height: 3px;
+        border-radius: 2px;
+      }
+
+      &.rx i {
+        background: #97CBFF;
+      }
+
+      &.tx i {
+        background: #8CE9AA;
+      }
+    }
+  }
+
+  .traffic-chart-peak {
+    color: var(--mb-text-muted);
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .traffic-chart-svg {
+    display: block;
+    width: 100%;
+    height: 112px;
+  }
+
+  .traffic-grid-line {
+    stroke: var(--mb-border-soft);
+    stroke-width: 1;
+    stroke-dasharray: 3 4;
+  }
+
+  .traffic-area.rx {
+    fill: rgba(151, 203, 255, .12);
+  }
+
+  .traffic-line {
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+
+    &.rx {
+      stroke: #97CBFF;
+    }
+
+    &.tx {
+      stroke: #8CE9AA;
+    }
+  }
+
+  .traffic-iface-cell {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .traffic-role-badge {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--mb-text-secondary);
+    background: color-mix(in srgb, var(--mb-panel) 80%, transparent);
+    border: 1px solid var(--mb-border-soft);
+
+    &.role-wan,
+    &.primary {
+      color: #8CE9AA;
+      background: rgba(74, 225, 118, .1);
+      border-color: rgba(74, 225, 118, .25);
+    }
+
+    &.role-lan,
+    &.role-wifi {
+      color: #97CBFF;
+      background: rgba(151, 203, 255, .1);
+      border-color: rgba(151, 203, 255, .24);
+    }
+  }
+
+  .traffic-row-idle {
+    opacity: .62;
+  }
+
+  .traffic-device-name {
+    color: var(--mb-text);
+    font-weight: 600;
+  }
+
+  .traffic-device-sub {
+    margin-top: 2px;
+    color: var(--mb-text-muted);
+    font-size: 11px;
+  }
+
+  .traffic-mac-btn {
+    padding: 3px 8px;
+    background: var(--mb-inset);
+    border: 1px solid var(--mb-border-soft);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: border-color .15s ease, background-color .15s ease;
+
+    &:hover {
+      border-color: color-mix(in srgb, var(--mb-accent) 45%, var(--mb-border));
+      background: color-mix(in srgb, var(--mb-accent) 8%, var(--mb-inset));
+    }
+  }
+
+  .traffic-muted {
+    color: var(--mb-text-muted);
+  }
+
+  .traffic-conn-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .traffic-conn-pill {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--mb-text-muted);
+    background: var(--mb-inset);
+    border: 1px solid var(--mb-border-soft);
+
+    &.proxy.active {
+      color: #8CE9AA;
+      background: rgba(74, 225, 118, .1);
+      border-color: rgba(74, 225, 118, .25);
+    }
+  }
+
+  .memory-pressure-badge {
+    margin-left: auto;
+    padding: 4px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+
+    &.normal {
+      color: #8CE9AA;
+      background: rgba(74, 225, 118, .1);
+      border: 1px solid rgba(74, 225, 118, .22);
+    }
+
+    &.warn {
+      color: #F8C979;
+      background: rgba(248, 201, 121, .1);
+      border: 1px solid rgba(248, 201, 121, .26);
+    }
+
+    &.critical {
+      color: #FDA4AF;
+      background: rgba(244, 63, 94, .12);
+      border: 1px solid rgba(244, 63, 94, .28);
+    }
+  }
+
+  .memory-overview {
+    margin-top: 14px;
+    padding: 13px 14px;
+    background: var(--mb-card);
+    border: 1px solid var(--mb-border-soft);
+    border-radius: 9px;
+  }
+
+  .memory-overview-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--mb-text-secondary);
+
+    strong {
+      color: var(--mb-text);
+    }
+  }
+
+  .memory-bar-track {
+    height: 8px;
+    margin-top: 9px;
+    overflow: hidden;
+    background: var(--mb-inset);
+    border-radius: 999px;
+    border: 1px solid var(--mb-border-soft);
+  }
+
+  .memory-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width .25s ease;
+
+    &.normal {
+      background: #4AE176;
+    }
+
+    &.warn {
+      background: #F8C979;
+    }
+
+    &.critical {
+      background: #F43F5E;
+    }
+  }
+
+  .memory-kv-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin-top: 10px;
+    color: var(--mb-text-muted);
+    font-size: 11px;
+  }
+
+  .memory-proc-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 12px;
+  }
+
+  .memory-proc-card {
+    padding: 12px 13px;
+    background: var(--mb-card);
+    border: 1px solid var(--mb-border-soft);
+    border-radius: 9px;
+
+    &.down {
+      opacity: .68;
+    }
+
+    small {
+      display: block;
+      margin-top: 4px;
+      color: var(--mb-text-muted);
+      font-size: 11px;
+    }
+  }
+
+  .memory-proc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+
+    strong {
+      color: var(--mb-text);
+      font-size: 13px;
+    }
+  }
+
+  .memory-proc-state {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 999px;
+
+    &.up {
+      color: #8CE9AA;
+      background: rgba(74, 225, 118, .1);
+    }
+
+    &.down {
+      color: var(--mb-text-muted);
+      background: var(--mb-inset);
+    }
+  }
+
+  .memory-proc-rss {
+    margin-top: 6px;
+    color: var(--mb-text);
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    font-size: 17px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
   .proxy-check-form {
     display: flex;
     align-items: stretch;
@@ -1996,7 +2323,8 @@
     text-align: center;
   }
 
-  .home-main .traffic-metrics {
+  .home-main .traffic-metrics,
+  .home-main .memory-proc-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
