@@ -59,37 +59,11 @@ var ruleSources = []ruleSource{
 		Kind:   "ipv6",
 	},
 	{
-		Key:    "chn-site",
-		Group:  "rules",
-		Label:  "中国域名列表",
-		URL:    "https://raw.githubusercontent.com/LandDuck/merlin-box/main/res/chn-site.txt",
-		Target: "res/chn-site.txt",
-		// chn-site 是 SmartDNS 的域名/关键词集合，历史生成结果中包含
-		// 例如 alibaba、baidu 这样的无点关键词，不能按普通 FQDN 拒绝。
-		Kind: "domain-keyword",
-	},
-	{
 		Key:    "gfw-site",
 		Group:  "rules",
 		Label:  "GFW 域名列表",
 		URL:    "https://raw.githubusercontent.com/pexcn/daily/gh-pages/gfwlist/gfwlist.txt",
 		Target: "res/gfw-site.txt",
-		Kind:   "domain",
-	},
-	{
-		Key:    "white-list",
-		Group:  "lists",
-		Label:  "fancyss 域名白名单（直连）",
-		URL:    "https://raw.githubusercontent.com/hq450/fancyss/3.0/rules_ng/white_list.txt",
-		Target: "res/site-whitelist.txt",
-		Kind:   "domain",
-	},
-	{
-		Key:    "black-list",
-		Group:  "lists",
-		Label:  "fancyss 域名黑名单（代理）",
-		URL:    "https://raw.githubusercontent.com/hq450/fancyss/3.0/rules_ng/black_list.txt",
-		Target: "res/site-blacklist-upstream.txt",
 		Kind:   "domain",
 	},
 }
@@ -112,27 +86,27 @@ func CheckRuleSources(w http.ResponseWriter, r *http.Request) {
 	// 这里只检查来源，不需要把每个响应正文继续保留到返回阶段。
 	// 丢弃正文可避免多个大规则文件同时驻留在路由器内存中。
 	results := fetchSources(ruleSources, false)
-	statuses := make([]resp.RuleSourceStatus, 0, len(results))
+	statuses := make([]resp.RuleSourceStatus, 0, len(results)+1)
 	for _, result := range results {
 		statuses = append(statuses, result.status)
 	}
+	statuses = append(statuses, ssidDomesticSnapshotStatus())
 	httpHelper.ResponseSuccess(w, resp.RuleSourcesResponse{
 		GeneratedAt: time.Now().UnixMilli(),
 		Sources:     statuses,
-		Note:        "检查由路由器执行；来源可用不代表代理当前已重启。",
+		Note:        "远程来源由路由器检查；SS-ID 国内域名为随包快照，不由 LandDuck 更新覆盖。来源可用不代表代理当前已重启。",
 	})
 }
 
-// UpdateRules 更新中国 IPv4/IPv6、国内域名和 GFW 域名规则。所有文件下载并校验成功后才会写入。
+// UpdateRules 更新中国 IPv4/IPv6 与 GFW 域名规则。SS-ID 国内域名是随包快照，不被此更新覆盖。
 func UpdateRules(w http.ResponseWriter, r *http.Request) {
 	updateRuleGroup(w, "rules")
 }
 
-// UpdateRuleLists 更新 fancyss 兼容域名白名单和黑名单。它们分别保存为
-// site-whitelist.txt 与 site-blacklist-upstream.txt，不覆盖用户在域名控制中
-// 手工维护的 site-whitelist-custom.txt/site-blacklist.txt/site-blocklist.txt。
+// UpdateRuleLists 保留旧 API 路径以便旧版前端获得明确提示；fancyss
+// 上游规则已经停用，不再下载或应用这些域名白名单/黑名单。
 func UpdateRuleLists(w http.ResponseWriter, r *http.Request) {
-	updateRuleGroup(w, "lists")
+	httpHelper.ResponseFailure(w, "fancyss 兼容域名白名单和黑名单已停用，请刷新页面使用 merlin-box 规则")
 }
 
 func updateRuleGroup(w http.ResponseWriter, group string) {
@@ -151,7 +125,7 @@ func updateRuleGroup(w http.ResponseWriter, group string) {
 	}
 
 	results := fetchSources(sources, true)
-	statuses := make([]resp.RuleSourceStatus, 0, len(results))
+	statuses := make([]resp.RuleSourceStatus, 0, len(results)+1)
 	staging := make(map[string]string, len(sources))
 	defer func() {
 		for _, path := range staging {
@@ -167,6 +141,7 @@ func updateRuleGroup(w http.ResponseWriter, group string) {
 		}
 		staging[source.Key] = result.contentPath
 	}
+	statuses = append(statuses, ssidDomesticSnapshotStatus())
 
 	updated := make([]string, 0, len(sources))
 	for _, source := range sources {
@@ -194,6 +169,51 @@ func updateRuleGroup(w http.ResponseWriter, group string) {
 		Warning:         warning,
 		Note:            "已写入并重建配置；为避免意外改变网络连接，本次不会启动或重启代理。",
 	})
+}
+
+// ssidDomesticSnapshotStatus reports the bundled SS-ID domain snapshot without
+// fetching the archive on every rule check. Keeping it outside ruleSources also
+// ensures the LandDuck updater can never overwrite the imported SS-ID data.
+func ssidDomesticSnapshotStatus() resp.RuleSourceStatus {
+	status := resp.RuleSourceStatus{
+		Key:       "ssid-cn-domain",
+		Group:     "rules",
+		Label:     "SS-ID 国内域名快照",
+		URL:       "https://dl.gameddns.com/download/ssid-merlin-arm64.tar.gz",
+		Target:    "res/chn-site.txt",
+		Method:    "bundle",
+		CheckedAt: time.Now().UnixMilli(),
+	}
+	file, err := os.Open(filepath.Join(global.ResDir, "chn-site.txt"))
+	if err != nil {
+		status.Message = "未找到随包导入的 SS-ID 域名文件：" + err.Error()
+		return status
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		status.Message = err.Error()
+		return status
+	}
+	status.Bytes = info.Size()
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line != "" && !strings.HasPrefix(line, "#") {
+			status.Lines++
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		status.Message = err.Error()
+		return status
+	}
+	status.Available = status.Lines > 0
+	if status.Available {
+		status.Message = "已随包导入；规则更新按钮不会用 LandDuck 内容覆盖此快照"
+	} else {
+		status.Message = "随包 SS-ID 域名文件为空"
+	}
+	return status
 }
 
 func sourcesForGroup(group string) []ruleSource {

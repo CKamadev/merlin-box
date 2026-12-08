@@ -34,7 +34,7 @@ func RebuildConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 // rebuildRuntimeConfig 从数据库中的全部启用节点生成 sing-box 配置。
-// 节点元数据（enabled/source_id/node_id/name/is_default）不会泄露给 sing-box。
+// 节点元数据（enabled/source_id/node_id/name/is_default 等）不会泄露给 sing-box。
 func rebuildRuntimeConfig() (string, error) {
 	runtimeConfigMu.Lock()
 	defer runtimeConfigMu.Unlock()
@@ -61,7 +61,7 @@ func rebuildRuntimeConfig() (string, error) {
 		if isDefault, _ := node["is_default"].(bool); isDefault {
 			defaultTag = tag
 		}
-		for _, key := range []string{"name", "node_id", "is_default", "enabled", "source_id", "source_name", "last_error", "latency"} {
+		for _, key := range []string{"name", "node_id", "is_default", "enabled", "source_id", "source_name", "last_error", "latency", "subscription_stale", "subscription_stale_reason"} {
 			delete(node, key)
 		}
 		outbounds = append(outbounds, node)
@@ -131,26 +131,42 @@ func rebuildRuntimeConfig() (string, error) {
 		rules = append(rules, map[string]any{"domain_suffix": domainBlock, "outbound": "block"})
 	}
 	if runtimeMode == dbModel.RuntimeModeRule || runtimeMode == dbModel.RuntimeModeGFW {
-		// 用户自定义直连白名单与远程 fancyss 兼容白名单合并，且都优先直连。
-		// 自定义列表单独存储，更新黑白名单时不会被覆盖；同一域名同时出现在
-		// 直连和代理列表时，直连规则排在前面。
+		// 用户自定义直连/代理规则仍优先于导入的 SS-ID 规则，保留用户明确配置。
 		domainWhitelist := readRuleFileLines(filepath.Join(global.ResDir, "site-whitelist-custom.txt"))
-		domainWhitelist = appendUniqueRuleLines(domainWhitelist, readRuleFileLines(filepath.Join(global.ResDir, "site-whitelist.txt"))...)
 		if len(domainWhitelist) > 0 {
 			rules = append(rules, map[string]any{"domain_suffix": domainWhitelist, "outbound": "direct"})
 		}
-		// 域名黑名单通常已由 SmartDNS 解析后写入 ipset；这里也为 SOCKS
-		// 入站补一条显式规则，避免本机客户端绕过 DNS 解析策略。
-		domainProxy := make([]string, 0)
-		if runtimeMode == dbModel.RuntimeModeGFW {
-			// GFW 列表是该模式的主要代理域名集合；自定义/上游黑名单
-			// 继续追加，便于用户覆盖列表遗漏的网站。
-			domainProxy = appendUniqueRuleLines(domainProxy, readRuleFileLines(filepath.Join(global.ResDir, "gfw-site.txt"))...)
+		// 用户显式配置的域名黑名单优先于 SS-ID 快照，避免导入的国内域名规则
+		// 改变用户已设置为强制代理的站点（例如 Apple 服务域名）。
+		customDomainProxy := parseRuleLines(file.Domain.Blacklist)
+		if len(customDomainProxy) > 0 {
+			rules = append(rules, map[string]any{"domain_suffix": customDomainProxy, "outbound": defaultTag})
 		}
-		domainProxy = appendUniqueRuleLines(domainProxy, parseRuleLines(file.Domain.Blacklist)...)
-		domainProxy = appendUniqueRuleLines(domainProxy, readRuleFileLines(filepath.Join(global.ResDir, "site-blacklist-upstream.txt"))...)
-		if len(domainProxy) > 0 {
-			rules = append(rules, map[string]any{"domain_suffix": domainProxy, "outbound": defaultTag})
+		// SS-ID 的 cn-domain.mrs 已转换为紧凑的 sing-box 二进制规则集。
+		// 放在 LandDuck/GFW 代理规则之前，使 SS-ID 国内规则优先匹配，且避免
+		// 把 11 万条域名展开到主配置中增加路由器常驻内存。
+		ssidRuleSetPath := filepath.Join(global.ResDir, "ssid-cn-domain.srs")
+		if info, statErr := os.Stat(ssidRuleSetPath); statErr == nil && info.Size() > 0 {
+			ruleSets := make([]any, 0)
+			switch existing := route["rule_set"].(type) {
+			case []any:
+				ruleSets = append(ruleSets, existing...)
+			case []map[string]any:
+				for _, ruleSet := range existing {
+					ruleSets = append(ruleSets, ruleSet)
+				}
+			}
+			route["rule_set"] = append(ruleSets, map[string]any{
+				"type": "local", "tag": "ssid-cn-domain", "format": "binary", "path": ssidRuleSetPath,
+			})
+			rules = append(rules, map[string]any{"rule_set": []string{"ssid-cn-domain"}, "outbound": "direct"})
+		}
+		if runtimeMode == dbModel.RuntimeModeGFW {
+			// GFW 列表只保留作 SS-ID 国内直连规则之后的代理兜底。
+			gfwDomains := readRuleFileLines(filepath.Join(global.ResDir, "gfw-site.txt"))
+			if len(gfwDomains) > 0 {
+				rules = append(rules, map[string]any{"domain_suffix": gfwDomains, "outbound": defaultTag})
+			}
 		}
 		if ipRules := buildIPRules(file.IP4, false, defaultTag); len(ipRules) > 0 {
 			rules = append(rules, ipRules...)

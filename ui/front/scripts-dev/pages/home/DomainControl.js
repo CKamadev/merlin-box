@@ -210,7 +210,7 @@ class DomainControl extends React.Component {
                 />
                 <div className="panel-footer">
                       <span className="hint">
-                       🟢 在规则分流模式下命中后优先直连，不走代理；每行一个域名，支持 *.example.com。不会被“更新黑白名单”覆盖。
+                       🟢 在规则分流模式下命中后优先直连，不走代理；每行一个域名，支持 *.example.com。不会被“更新规则”覆盖。
                       </span>
                     <button className="apply-button" onClick={() => {
                        this.#save();

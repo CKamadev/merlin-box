@@ -192,8 +192,11 @@ WEB UI、watchdog、图标和软件中心内嵌入口。`.asp` 只是软件中�
 - 访问控制默认模式为代理，可在 WEB UI 中添加 MAC、IP/CIDR 和端口例外；规则保存后需要重启代理服务才会接管新流量。
 - 主页“总体运行模式”可选择大陆白名单、GFW 黑名单、全局代理或全局直连；主页上的模式和节点切换只保存配置，需要在状态面板手动重启代理后生效。大陆白名单模式让中国 IP/域名直连、其余流量代理；GFW 黑名单模式只让 GFW/黑名单命中流量代理、其余直连。两种按规则模式都会应用设备/IP/访问控制例外。
 - WEB UI 使用 ./merlin-box.sh server 启动，默认端口为 17808，可以启动时指定端口号：./merlin-box.sh server 17809；也支持 ./merlin-box.sh server start|stop|restart [port] 管理服务。直接访问 17808 端口时仍使用 admin/merlinbox 登录；从软件中心打开 Module_merlinbox.asp 时会以内嵌页面免登录进入。
-- 1.1.8 起内置 watchdog：每 30 秒检查 merlin-box 自己的 sing-box、SmartDNS 和 WebUI 进程；异常退出时按上次启动参数自恢复。为避免内存不足时反复拉起 sing-box，自动恢复默认每小时最多 3 次，间隔按 60/120/240 秒退避（上限 300 秒），达到上限后熔断，直到手动执行 `./merlin-box.sh watchdog reset` 或主动 `start/restart`。手动执行 `./merlin-box.sh stop` 会写入 disabled 标记并停止 watchdog，不会被自动重新启动。启动/恢复输出会限制在 `/tmp/merlin-box-boot.log` 约 128 KiB、`/tmp/merlinbox-start.log` 和 `/tmp/merlinbox-server.log` 约 128 KiB、watchdog 日志约 64 KiB。watchdog 同时以默认 5 分钟低频采样内存，写入 `/tmp/merlin-box-memory.log`（上限 128 KiB），记录 MemAvailable/Swap/OOM 计数以及 sing-box、SmartDNS、WebUI 的 RSS、虚拟内存和线程数；它复用已有 watchdog，不会新增常驻采样进程。可执行 `./merlin-box.sh watchdog sample` 手动立即采样，`MB_MEMORY_SAMPLE_INTERVAL`（最小 60 秒）、`MB_MEMORY_LOG_FILE` 和 `MB_MEMORY_LOG_MAX_BYTES` 可覆盖默认值。
+- 1.1.8 起内置 watchdog：每 30 秒检查 merlin-box 自己的 sing-box、SmartDNS 和 WebUI 进程；异常退出时按上次启动参数自恢复。为避免内存不足时反复拉起 sing-box，自动恢复默认每小时最多 3 次，间隔按 60/120/240 秒退避（上限 300 秒），达到上限后熔断，直到手动执行 `./merlin-box.sh watchdog reset` 或主动 `start/restart`。手动执行 `./merlin-box.sh stop` 会写入 disabled 标记并停止 watchdog，不会被自动重新启动。启动/恢复输出会限制在 `/tmp/merlin-box-boot.log` 约 128 KiB、`/tmp/merlinbox-start.log` 和 `/tmp/merlinbox-server.log` 约 128 KiB、watchdog 日志约 64 KiB。watchdog 同时以默认 5 分钟低频采样内存，写入 `/tmp/merlin-box-memory.log`（上限 128 KiB），记录 MemAvailable/Swap/OOM 计数、Shmem/Slab 拆分和 `mem_pressure` 压力等级，以及 sing-box、SmartDNS、WebUI 的 RSS、虚拟内存和线程数；它复用已有 watchdog，不会新增常驻采样进程。可执行 `./merlin-box.sh watchdog sample` 手动立即采样，`MB_MEMORY_SAMPLE_INTERVAL`（最小 60 秒）、`MB_MEMORY_LOG_FILE`、`MB_MEMORY_LOG_MAX_BYTES`、`MB_MEMORY_WARN_AVAILABLE_KB` 和 `MB_MEMORY_CRITICAL_AVAILABLE_KB` 可覆盖默认值；sing-box 输出默认也限制为 64 KiB（`MB_SINGBOX_LOG_MAX_BYTES`）。
+
+仅用于受控 A/B 内存测试时，可在执行 `start` 时传入 `MB_SINGBOX_GOMEMLIMIT`（例如 `96MiB` 或 `off`）和 `MB_SINGBOX_GOGC`（整数或 `off`）。默认不设置这两个变量：它们不限制 socket 缓冲、SmartDNS、内核内存或整机占用，限制过低还可能增加 CPU/GC 压力；低内存 MTK 路由器应先记录基线再启用。
 - 规则来源检查在校验完成后立即释放响应正文，规则行校验改为流式扫描并限制单行 64 KiB，降低更新/检查时的瞬时内存峰值；这些优化不会自动重启代理。
+- 节点域名启动引导解析优先选择公网 IPv4，只有 IPv4 不存在时才回退到 IPv6；节点 TCP Ping 也采用同样的 IPv4 优先策略，避免 MTK 固件把不可用 AAAA 当成唯一地址导致 VMess/WS 节点误报超时。运行日志裁剪会保留正在写入文件的 inode，不会让 sing-box 继续写入不可见的 unlinked 文件。
 - 1.1.9 新增订阅来源 Tab、订阅协议/链接转换能力说明，以及节点批量 TCP Ping 和通过当前默认节点的 Web 延迟测试。新增订阅保存后会自动同步节点但不自动重启；运行中的代理需要手动重启才会加载新配置。
 ---
 
@@ -204,7 +207,7 @@ WEB UI、watchdog、图标和软件中心内嵌入口。`.asp` 只是软件中�
 - `res/chn-site.txt` 作为中国域名集合，`res/gfw-site.txt` 作为 GFW 黑名单集合
 - 大陆白名单模式：命中中国域名 -> 使用中国 DNS；其他域名 -> 使用国际 DNS（默认经 socks5 代理）
 - GFW 黑名单模式：命中 GFW/黑名单 -> 使用国际 DNS 并写入代理 IP 集合；其他域名 -> 使用中国 DNS
-- 可在 WEB UI 的【域名控制】中维护“域名直连白名单”，或编辑 `res/site-whitelist-custom.txt`；该列表在规则分流模式下优先直连，且与自动更新的 `site-whitelist.txt` 分开保存，不会被“更新黑白名单”覆盖。全局代理模式仍遵循全局代理策略。每行一个域名，支持 `*.example.com`。
+- 可在 WEB UI 的【域名控制】中维护“域名直连白名单”，或编辑 `res/site-whitelist-custom.txt`；该自定义列表在规则分流模式下优先直连，不受核心规则更新影响。fancyss 上游白/黑名单已停用。全局代理模式仍遵循全局代理策略。每行一个域名，支持 `*.example.com`。
 
 smartdns 配置：
 
@@ -303,7 +306,8 @@ merlin-box/
 - ✅ 已测试机型：RT-BE86U、RT-AC86U，以及 KoolCenter 官改固件的 TX-AX6000（MTK/MT7986，AArch64）。
 - ✅ 架构支持：项目提供 ARM64（64 位）和 ARM（32 位）版本；TX-AX6000 使用 ARM64 包，不需要单独的 MTK CPU 二进制。
 - ✅ 运行时检查：启动前会检查 CPU 架构、固件命令、IPv4/IPv6 TPROXY 能力并识别 MTK 机型；MTK 内核缺少 TPROXY 时使用 IPv4 TCP REDIRECT 回退，并自动关闭无法安全接管的 UDP/IPv6 透明代理。
-- ✅ AnyTLS：订阅转换器支持 `anytls://` URI 和 Clash YAML 的 `type: anytls`；域名服务器会在生成配置时预解析并写入 hosts，避免 SmartDNS 接管本机 DNS 后出现启动环路。
+- ✅ AnyTLS：订阅转换器支持 `anytls://` URI 和 Clash YAML 的 `type: anytls`；节点域名通过独立直连 DNS 动态解析，避免地址变更后仍连接旧 IP 或产生代理 DNS 启动环路。
+- SS-ID：`https://get.ssidwork.com/api/v1/message?...` 未指定 `flag` 时自动以 `flag=anytls` 获取；显式指定的协议保持不变。旧版本可在现有订阅链接末尾追加 `&flag=anytls` 后重新同步；不能把已获取的 Shadowsocks 节点直接改名为 AnyTLS。
 - ✅ 多协议边界：支持 `ss://`、VMess/VLESS/Trojan 常见 URI 与 Clash YAML、`tuic://`/`type: tuic`；订阅原文 8 MiB、候选 8 个、节点 2000 条、URI 单行 64 KiB 均有限制，解析错误和不支持的传输会逐节点拒绝。
 - ⚠️ SSR：sing-box 已移除 SSR，当前版本不把 SSR URI 转成 SS，也没有随包启用 mihomo；需要单独锁定兼容后端、TCP/UDP 行为和 MTK 内存门槛后再发布。
 - ⏳ 更多机型：受设备条件限制，暂未对更多机型进行测试。理论上，只要是 ASUSWRT-Merlin 系列路由器，且 CPU 架构为 ARM64 或 ARM（32 位），均可尝试运行。如遇问题，欢迎在 Issues 中反馈。
@@ -410,7 +414,7 @@ chmod +x scripts/dnsmasq.postconf
 ### 7. 强制直连域名 (自定义白名单)
 
 - `res/site-whitelist-custom.txt`：每行一个域名，支持 `*.example.com`；也可直接在 WEB UI 的【域名控制】页编辑。
-- 该文件与自动更新的 `res/site-whitelist.txt` 分开保存，点击“更新黑白名单”不会覆盖自定义内容。
+- 该自定义列表由 merlin-box 独立维护，不受“更新规则”影响；fancyss 兼容规则源已停用。
 
 ### 8. 设备黑白名单 (可选)
 

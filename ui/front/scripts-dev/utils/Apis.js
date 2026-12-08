@@ -60,7 +60,6 @@ export default {
     comm_setRuntimeMode: 'api/set_runtime_mode',
     comm_checkRuleSources: 'api/check_rule_sources',
     comm_updateRules: 'api/update_rules',
-    comm_updateRuleLists: 'api/update_rule_lists',
 }
 
 

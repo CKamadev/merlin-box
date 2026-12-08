@@ -1,2 +1,9 @@
 # merlin-box 用户自定义域名直连白名单
-# 每行一个域名，支持 *.example.com；此文件不会被“更新黑白名单”覆盖。
+# 每行一个域名，支持 *.example.com；此文件不会被“更新规则”覆盖。
+# App Store 页面、图片和应用下载强制直连（包含各域名的子域名）
+apps.apple.com
+appstore.apple.com
+itunes.apple.com
+mzstatic.com
+itunes.g.aaplimg.com
+itunes-apple.com.akadns.net

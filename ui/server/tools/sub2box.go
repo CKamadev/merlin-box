@@ -54,6 +54,52 @@ const (
 	maxSubscriptionLineBytes    = 64 << 10
 )
 
+func singboxInbounds() []map[string]any {
+	// Do not rely on an IPv6 wildcard socket accepting IPv4.  ASUSWRT/MTK
+	// images commonly set net.ipv6.bindv6only=1, which makes the old "::"
+	// listeners unreachable from IPv4 LAN clients and from the WebUI's local
+	// SOCKS checks.  Use separate, stable ports for each address family so the
+	// configuration works with either bindv6only setting.
+	return []map[string]any{
+		{
+			"type":        "socks",
+			"tag":         "socks-in-v4",
+			"listen":      "0.0.0.0",
+			"listen_port": global.SocksPort,
+		},
+		{
+			"type":        "tproxy",
+			"tag":         "tproxy-in-v4",
+			"listen":      "0.0.0.0",
+			"listen_port": global.TProxyPort,
+		},
+		{
+			"type":        "redirect",
+			"tag":         "redirect-in-v4",
+			"listen":      "0.0.0.0",
+			"listen_port": global.RedirectPort,
+		},
+		map[string]any{
+			"type":        "socks",
+			"tag":         "socks-in-v6",
+			"listen":      "::",
+			"listen_port": global.SocksPortV6,
+		},
+		map[string]any{
+			"type":        "tproxy",
+			"tag":         "tproxy-in-v6",
+			"listen":      "::",
+			"listen_port": global.TProxyPortV6,
+		},
+		map[string]any{
+			"type":        "redirect",
+			"tag":         "redirect-in-v6",
+			"listen":      "::",
+			"listen_port": global.RedirectPortV6,
+		},
+	}
+}
+
 // isLocalIP 判断节点地址是否属于本地/私网/回环等应跳过的地址。
 func isLocalIP(server string) bool {
 	if strings.TrimSpace(server) == "" {
@@ -164,11 +210,31 @@ func fetchSubscription(rawURL string, timeout time.Duration) (string, error) {
 	return fetchSubscriptionWithMode(rawURL, timeout, "auto")
 }
 
+// SS-ID can serve different protocols for the same subscription according to
+// the client identifier. Request AnyTLS explicitly rather than interpreting an
+// SS response as AnyTLS. Keep explicit flags and all unrelated providers intact.
+func subscriptionRequestURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "get.ssidwork.com") || u.Path != "/api/v1/message" || u.Query().Has("flag") {
+		return rawURL
+	}
+	// Preserve the original query bytes, including encoded tokens and names.
+	if u.RawQuery != "" && !strings.HasSuffix(u.RawQuery, "&") {
+		u.RawQuery += "&"
+	}
+	u.RawQuery += "flag=anytls"
+	return u.String()
+}
+
 // fetchSubscriptionWithMode 拉取订阅内容。auto 模式先尝试本机 SOCKS5，再回退直连，
 // 适配订阅服务对路由器出口地址的限制，同时在服务未启动时仍可直连。
 func fetchSubscriptionWithMode(rawURL string, timeout time.Duration, mode string) (string, error) {
 	if err := ValidateSubscriptionURL(rawURL); err != nil {
 		return "", err
+	}
+	requestURL := subscriptionRequestURL(rawURL)
+	if requestURL != rawURL {
+		logger.Success("SS-ID 订阅未指定协议，使用 AnyTLS 格式获取")
 	}
 	headers := map[string]string{
 		"User-Agent": "clash.meta",
@@ -208,7 +274,7 @@ func fetchSubscriptionWithMode(rawURL string, timeout time.Duration, mode string
 			}
 			return nil
 		}}
-		req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+		req, err := http.NewRequest(http.MethodGet, requestURL, nil)
 		if err != nil {
 			return "", err
 		}
@@ -1571,80 +1637,51 @@ func buildSingboxConfig(outbounds []map[string]any) (map[string]any, error) {
 		return nil, fmt.Errorf("节点数量超过 %d 条限制", maxSubscriptionNodes)
 	}
 
-	// 代理服务器通常使用域名。启动 smartdns 后路由器的系统解析器会
-	// 指向本机 53 端口，容易造成 AnyTLS/其它代理出站的 DNS 启动环路。
-	// 在生成配置时预解析服务器并写入 hosts，作为稳定的启动引导解析。
-	predefined := make(map[string]string)
-	// Resolve each unique server once and bound the whole bootstrap phase.  A
-	// subscription with hundreds of nodes from one provider must not perform
-	// hundreds of synchronous DNS lookups during every rebuild.
-	servers := make(map[string]struct{})
+	// Use independent direct DNS so node IP changes do not require a rebuild.
 	for _, outbound := range filtered {
 		server := strings.Trim(strings.TrimSpace(asString(outbound["server"])), "[]")
 		if server != "" && net.ParseIP(server) == nil {
-			servers[server] = struct{}{}
-		}
-	}
-	resolveCtx, cancelResolve := context.WithTimeout(context.Background(), 3*time.Second)
-	for server := range servers {
-		ips, lookupErr := net.DefaultResolver.LookupIP(resolveCtx, "ip", server)
-		if lookupErr != nil {
-			continue
-		}
-		for _, ip := range ips {
-			if ip == nil || isPrivateLikeIP(ip) {
-				continue
+			resolver, exists := outbound["domain_resolver"]
+			legacy := resolver == "hosts-dns"
+			if options, ok := resolver.(map[string]any); ok && options["server"] == "hosts-dns" {
+				legacy = true
 			}
-			predefined[server] = ip.String()
-			break
-		}
-	}
-	cancelResolve()
-	for _, outbound := range filtered {
-		server := strings.Trim(strings.TrimSpace(asString(outbound["server"])), "[]")
-		if _, ok := predefined[server]; ok {
-			if _, exists := outbound["domain_resolver"]; !exists {
-				outbound["domain_resolver"] = map[string]any{"server": "hosts-dns"}
+			if !exists || legacy {
+				outbound["domain_resolver"] = map[string]any{"server": "bootstrap-dns", "strategy": "prefer_ipv4"}
 			}
 		}
 	}
 
 	config := map[string]any{
 		"log": map[string]any{
-			"disabled":  true,
+			// Keep only error-level core diagnostics.  The UI's runtime-log page
+			// must be able to explain protocol/route failures, while the low
+			// level avoids the memory and flash pressure of debug tracing.
+			"disabled":  false,
 			"level":     "error",
 			"output":    "logs/singbox-bin.log",
 			"timestamp": true,
 		},
 		"dns": map[string]any{
+			// Prefer IPv4 on MTK firmware where IPv6 may be advertised by DNS
+			// but is not actually usable for outbound proxy connections.
+			"strategy": "prefer_ipv4",
 			"servers": []any{
 				map[string]any{
-					"type":       "hosts",
-					"tag":        "hosts-dns",
-					"predefined": predefined,
+					"type":   "udp",
+					"tag":    "bootstrap-dns",
+					"server": "223.5.5.5",
 				},
 			},
 		},
-		"inbounds": []any{
-			map[string]any{
-				"type":        "socks",
-				"tag":         "socks-in",
-				"listen":      "::",
-				"listen_port": global.SocksPort,
-			},
-			map[string]any{
-				"type":        "tproxy",
-				"tag":         "tproxy-in",
-				"listen":      "::",
-				"listen_port": global.TProxyPort,
-			},
-			map[string]any{
-				"type":        "redirect",
-				"tag":         "redirect-in",
-				"listen":      "::",
-				"listen_port": global.RedirectPort,
-			},
-		},
+		"inbounds": func() []any {
+			items := singboxInbounds()
+			result := make([]any, 0, len(items))
+			for _, item := range items {
+				result = append(result, item)
+			}
+			return result
+		}(),
 		"outbounds": filtered,
 		"route": map[string]any{
 			"rules": []any{},
@@ -1652,6 +1689,28 @@ func buildSingboxConfig(outbounds []map[string]any) (map[string]any, error) {
 		},
 	}
 	return config, nil
+}
+
+// preferredBootstrapIP chooses a stable bootstrap address for a node domain.
+// ASUSWRT MTK firmware may return AAAA before A even when the router's IPv6
+// path is unavailable.  Pinning that first answer makes VMess/WS nodes fail
+// from the router while the same subscription still works in desktop clients
+// that implement Happy Eyeballs.  Prefer a public IPv4 address and only fall
+// back to IPv6 when the node is genuinely IPv6-only.
+func preferredBootstrapIP(ips []net.IP) string {
+	var firstIPv6 string
+	for _, ip := range ips {
+		if ip == nil || isPrivateLikeIP(ip) {
+			continue
+		}
+		if ip4 := ip.To4(); ip4 != nil {
+			return ip4.String()
+		}
+		if firstIPv6 == "" {
+			firstIPv6 = ip.String()
+		}
+	}
+	return firstIPv6
 }
 
 // BuildSingboxConfig 将出站节点组装为标准 sing-box 配置，供 Web API 在节点

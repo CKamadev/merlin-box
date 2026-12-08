@@ -1,20 +1,11 @@
-# 苹果相关地址 强制走代理
-a1.mzstatic.com
-a2.mzstatic.com
-a3.mzstatic.com
-a4.mzstatic.com
-a5.mzstatic.com
+# 其他苹果服务强制走代理；App Store 相关域名见 site-whitelist-custom.txt
 adcdownload.apple.com
 adcdownload.apple.com.akadns.net
-amp-api-updates.apps.apple.com
 amp-api.media.apple.com
 app-site-association.cdn-apple.com
 appldnld.apple.com
 appldnld.g.aaplimg.com
 appleid.cdn-apple.com
-apps.apple.com
-apps.mzstatic.com
-bag-cdn.itunes-apple.com.akadns.net
 cdn-cn1.apple-mapkit.com
 cdn-cn2.apple-mapkit.com
 cdn-cn3.apple-mapkit.com
@@ -86,23 +77,9 @@ init-p01st.push.apple.com
 init-s01st-lb.push-apple.com.akadns.net
 init-s01st.push.apple.com
 init.ess.apple.com
-iosapps.itunes.g.aaplimg.com
 ipcdn.apple.com
 iphone-ld.apple.com
 iphone-ld.origin-apple.com.akadns.net
-is-ssl.mzstatic.com-cn-lb.itunes-apple.com.akadns.net
-is1-ssl.mzstatic.com
-is1.mzstatic.com
-is2-ssl.mzstatic.com
-is2.mzstatic.com
-is3-ssl.mzstatic.com
-is3.mzstatic.com
-is4-ssl.mzstatic.com
-is4.mzstatic.com
-is5-ssl.mzstatic.com
-is5.mzstatic.com
-itunes-apple.com.akadns.net
-itunes.apple.com
 itunesconnect.apple.com
 mesu-cdn.apple.com.akadns.net
 mesu-china.apple.com.akadns.net
@@ -115,7 +92,6 @@ ocsp2-lb.apple.com.akadns.net
 ocsp2.apple.com
 oscdn.apple.com
 oscdn.origin-apple.com.akadns.net
-osxapps.itunes.g.aaplimg.com
 pancake.apple.com
 pancake.cdn-apple.com.akadns.net
 pba0.apple.com
@@ -123,7 +99,6 @@ probe.siri.apple.com
 prod-support.apple-support.akadns.net
 publicassets.cdn-apple.com
 reserve-prime.apple.com
-s.mzstatic.com
 seed-sequoia.siri.apple.com
 seed-swallow.siri.apple.com
 seed.siri.apple.com

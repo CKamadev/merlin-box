@@ -150,6 +150,11 @@ const (
 	SocksPort    int    = 65101
 	TProxyPort   int    = 65102
 	RedirectPort int    = 65103
+	// IPv6 transparent-proxy listeners use separate ports.  Keeping address
+	// families separate avoids relying on Linux's bindv6only setting.
+	SocksPortV6    int = 65111
+	TProxyPortV6   int = 65112
+	RedirectPortV6 int = 65113
 )
 
 // CurrentEnv 当前环境变量，默认为开发环境
@@ -159,7 +164,7 @@ var CurrentEnv = EnvDev
 var WorkingDir string
 
 // Version 程序版本号，可在构建时通过 -ldflags 覆盖
-var Version = "0.0.1"
+var Version = "1.1.14"
 
 // AuthTokenExpireMinutes token 过期时间（分钟）
 var authToken string

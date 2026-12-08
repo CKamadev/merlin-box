@@ -340,7 +340,12 @@ restart_dnsmasq(){
     fi
 
     print_normal "⏳ 执行dnsmasq重启服务..."
-    service restart_dnsmasq >/dev/null 2>&1
+    # ASUSWRT 的 service restart_dnsmasq 可能会等待 dnsmasq 的旧实例
+    # 完整退出，某些 MTK 固件上该调用不会及时返回。若同步等待，
+    # start/restart 会永远停在这里，后续的 merlin-box PID、watchdog
+    # 和透明代理规则都不会完成。fancyss 也采用后台触发再轮询进程的
+    # 方式；标准输出已重定向，因此不会留下继承的 WebUI 管道。
+    service restart_dnsmasq >/dev/null 2>&1 &
 
     local DPID
     local i=50
@@ -648,7 +653,20 @@ start_singbox() {
     local SINGBOX_CONF="${CUR_DIR}/conf/config.json"
     local SINGBOX_LOG="${CUR_DIR}/logs/sing-box.log"
     local SINGBOX_PID_FILE="${MB_SINGBOX_PID_FILE:-/tmp/merlin-box-singbox.pid}"
+    local SINGBOX_LOG_MAX_BYTES="${MB_SINGBOX_LOG_MAX_BYTES:-65536}"
+    local singbox_gomemlimit="${MB_SINGBOX_GOMEMLIMIT:-}"
+    local singbox_gogc="${MB_SINGBOX_GOGC:-}"
     local launched_pid actual_pid
+
+    case "$SINGBOX_LOG_MAX_BYTES" in
+        ''|*[!0-9]*)
+            SINGBOX_LOG_MAX_BYTES=65536
+            ;;
+    esac
+    if ! cd "$CUR_DIR"; then
+        print_error "❌ 无法进入 merlin-box 目录：$CUR_DIR"
+        return 1
+    fi
 
     print_line "starting singbox"
 
@@ -670,14 +688,61 @@ start_singbox() {
 
     # 防御性创建日志文件夹，防止 nonexistent directory 报错
     mkdir -p "${CUR_DIR}/logs"
+    # sing-box 默认配置只记录 error，但升级/调试时可能临时打开更详细日志。
+    # 追加前先裁剪旧内容，保证 JFFS 与 page cache 不会因日志无限增长。
+    mb_rotate_log_file "$SINGBOX_LOG" "$SINGBOX_LOG_MAX_BYTES" >/dev/null 2>&1 || true
 
-    # 启动 sing-box 并将日志重定向到当前目录，且在后台长效运行
+    # 启动 sing-box 并将日志追加到当前目录，且在后台长效运行。
+    # GOMEMLIMIT/GOGC 仅在显式传入时启用，默认保持 sing-box 原有运行时策略。
     print_normal "🚀 正在后台启动 sing-box 纯代理火箭..."
-    nohup "$SINGBOX_BIN" run -c "$SINGBOX_CONF" > "$SINGBOX_LOG" 2>&1 &
+    case "$singbox_gomemlimit" in
+        ''|off|[0-9]*B|[0-9]*KiB|[0-9]*MiB|[0-9]*GiB)
+            case "$singbox_gogc" in
+                ''|off|[0-9]*)
+                    if [ -n "$singbox_gomemlimit" ] && [ -n "$singbox_gogc" ]; then
+                        GOMEMLIMIT="$singbox_gomemlimit" GOGC="$singbox_gogc" nohup "$SINGBOX_BIN" run -c "$SINGBOX_CONF" >> "$SINGBOX_LOG" 2>&1 &
+                    elif [ -n "$singbox_gomemlimit" ]; then
+                        GOMEMLIMIT="$singbox_gomemlimit" nohup "$SINGBOX_BIN" run -c "$SINGBOX_CONF" >> "$SINGBOX_LOG" 2>&1 &
+                    elif [ -n "$singbox_gogc" ]; then
+                        GOGC="$singbox_gogc" nohup "$SINGBOX_BIN" run -c "$SINGBOX_CONF" >> "$SINGBOX_LOG" 2>&1 &
+                    else
+                        nohup "$SINGBOX_BIN" run -c "$SINGBOX_CONF" >> "$SINGBOX_LOG" 2>&1 &
+                    fi
+                    ;;
+                *)
+                    print_warning "⚠️ 忽略无效 MB_SINGBOX_GOGC=$singbox_gogc（应为 off 或整数）。"
+                    if [ -n "$singbox_gomemlimit" ]; then
+                        GOMEMLIMIT="$singbox_gomemlimit" nohup "$SINGBOX_BIN" run -c "$SINGBOX_CONF" >> "$SINGBOX_LOG" 2>&1 &
+                    else
+                        nohup "$SINGBOX_BIN" run -c "$SINGBOX_CONF" >> "$SINGBOX_LOG" 2>&1 &
+                    fi
+                    ;;
+            esac
+            ;;
+        *)
+            print_warning "⚠️ 忽略无效 MB_SINGBOX_GOMEMLIMIT=$singbox_gomemlimit（示例：96MiB 或 off）。"
+            case "$singbox_gogc" in
+                ''|off|[0-9]*)
+                    if [ -n "$singbox_gogc" ]; then
+                        GOGC="$singbox_gogc" nohup "$SINGBOX_BIN" run -c "$SINGBOX_CONF" >> "$SINGBOX_LOG" 2>&1 &
+                    else
+                        nohup "$SINGBOX_BIN" run -c "$SINGBOX_CONF" >> "$SINGBOX_LOG" 2>&1 &
+                    fi
+                    ;;
+                *)
+                    print_warning "⚠️ 同时忽略无效 MB_SINGBOX_GOGC=$singbox_gogc。"
+                    nohup "$SINGBOX_BIN" run -c "$SINGBOX_CONF" >> "$SINGBOX_LOG" 2>&1 &
+                    ;;
+            esac
+            ;;
+    esac
     launched_pid="$!"
     printf '%s\n' "$launched_pid" > "$SINGBOX_PID_FILE"
 
     sleep 2
+    # 保留 sing-box 已打开的日志 inode，避免 rename 后进程继续写入不可见
+    # 的 unlinked 文件；后续 watchdog 也会用同样的 in-place trim。
+    mb_trim_log_file "$SINGBOX_LOG" "$SINGBOX_LOG_MAX_BYTES" >/dev/null 2>&1 || true
 
     # 验证是否成功驻留后台
     if process_matches_path "$launched_pid" "$SINGBOX_BIN" || is_process_path_running "$SINGBOX_BIN"; then
@@ -738,6 +803,14 @@ start_smartdns() {
     local SMARTDNS_LOG="${CUR_DIR}/logs/smartdns.log"
     local SMARTDNS_PID_FILE="${MB_SMARTDNS_PID_FILE:-/tmp/merlin-box-smartdns.pid}"
     local launched_pid actual_pid
+
+    # smartdns.conf deliberately uses paths relative to the installation
+    # directory (rule files and logs).  Make manual CLI starts behave like the
+    # WebUI/boot hooks, which already set their working directory explicitly.
+    if ! cd "$CUR_DIR"; then
+        print_error "❌ 无法进入 merlin-box 目录：$CUR_DIR"
+        return 1
+    fi
 
     # 由于要运行在 53 端口接管 dnsmasq 的 53 端口，所以需要先处理下 dnsmasq。
 
@@ -1003,10 +1076,10 @@ apply_access_rules6() {
             fi
         else
             # shellcheck disable=SC2086
-            ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" $source_arg $port_arg -p tcp -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
+            ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" $source_arg $port_arg -p tcp -j TPROXY --on-port "$MB_TPROXY_PORT_V6" --tproxy-mark "$MB_FWMARK"
             if [ "$MB_ENABLE_UDP" = "1" ]; then
                 # shellcheck disable=SC2086
-                ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" $source_arg $port_arg -p udp -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
+                ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" $source_arg $port_arg -p udp -j TPROXY --on-port "$MB_TPROXY_PORT_V6" --tproxy-mark "$MB_FWMARK"
             fi
         fi
     done < "${MB_ACCESS_RULE_FILE}"
@@ -1090,8 +1163,9 @@ setup_lan_redirect() {
     elif [ "$runtime_mode" = "gfw" ]; then
         # 用户自定义域名直连白名单优先于 GFW/代理黑名单。
         iptables -t nat -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_CUSTOM_NAME" dst -j RETURN
-        iptables -t nat -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_GFW_NAME" dst -j REDIRECT --to-ports "$MB_REDIRECT_PORT"
         iptables -t nat -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_BLACKLIST_NAME" dst -j REDIRECT --to-ports "$MB_REDIRECT_PORT"
+        iptables -t nat -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_SSID_NAME" dst -j RETURN
+        iptables -t nat -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_GFW_NAME" dst -j REDIRECT --to-ports "$MB_REDIRECT_PORT"
         iptables -t nat -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_NAME" dst -j RETURN
         apply_access_rules4_redirect
         iptables -t nat -A "$MB_PROXY_CHAIN" -p tcp -j RETURN
@@ -1101,6 +1175,7 @@ setup_lan_redirect() {
             # 用户自定义域名直连白名单优先于代理黑名单。
             iptables -t nat -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_CUSTOM_NAME" dst -j RETURN
             iptables -t nat -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_BLACKLIST_NAME" dst -j REDIRECT --to-ports "$MB_REDIRECT_PORT"
+            iptables -t nat -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_SSID_NAME" dst -j RETURN
             iptables -t nat -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_NAME" dst -j RETURN
             apply_access_rules4_redirect
             if [ "$access_default_mode" = "direct" ]; then
@@ -1203,12 +1278,14 @@ setup_lan_tproxy()
       # GFW 黑名单模式：GFW/自定义黑名单强制代理；大陆地址和显式
       # 白名单直连；其余流量直连。GFW 集合由 SmartDNS 查询结果填充。
       iptables -t mangle -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_CUSTOM_NAME" dst -j RETURN
-      iptables -t mangle -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_GFW_NAME" dst -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
       iptables -t mangle -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_BLACKLIST_NAME" dst -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
+      iptables -t mangle -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_SSID_NAME" dst -j RETURN
+      iptables -t mangle -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_GFW_NAME" dst -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
       if [ "$MB_ENABLE_UDP" = "1" ]; then
           iptables -t mangle -A "$MB_PROXY_CHAIN" -p udp -m set --match-set "$MB_IPSET_CUSTOM_NAME" dst -j RETURN
-          iptables -t mangle -A "$MB_PROXY_CHAIN" -p udp -m set --match-set "$MB_IPSET_GFW_NAME" dst -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
           iptables -t mangle -A "$MB_PROXY_CHAIN" -p udp -m set --match-set "$MB_IPSET_BLACKLIST_NAME" dst -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
+          iptables -t mangle -A "$MB_PROXY_CHAIN" -p udp -m set --match-set "$MB_IPSET_SSID_NAME" dst -j RETURN
+          iptables -t mangle -A "$MB_PROXY_CHAIN" -p udp -m set --match-set "$MB_IPSET_GFW_NAME" dst -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
       fi
 
       iptables -t mangle -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_NAME" dst -j RETURN
@@ -1247,10 +1324,12 @@ setup_lan_tproxy()
       # 2. 自定义域名直连集合已在前面 RETURN；普通 IP 黑名单仍强制走代理
       iptables -t mangle -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_CUSTOM_NAME" dst -j RETURN
       iptables -t mangle -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_BLACKLIST_NAME" dst -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
+      iptables -t mangle -A "$MB_PROXY_CHAIN" -p tcp -m set --match-set "$MB_IPSET_SSID_NAME" dst -j RETURN
       # UDP 支持
       if [ "$MB_ENABLE_UDP" = "1" ]; then
           iptables -t mangle -A "$MB_PROXY_CHAIN" -p udp -m set --match-set "$MB_IPSET_CUSTOM_NAME" dst -j RETURN
           iptables -t mangle -A "$MB_PROXY_CHAIN" -p udp -m set --match-set "$MB_IPSET_BLACKLIST_NAME" dst -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
+          iptables -t mangle -A "$MB_PROXY_CHAIN" -p udp -m set --match-set "$MB_IPSET_SSID_NAME" dst -j RETURN
       fi
 
       # 2. 匹配 IPSET 白名单集合的 TCP 流量直接 RETURN（直连放行）
@@ -1352,12 +1431,14 @@ setup_lan_tproxy_ipv6()
       # GFW 黑名单模式的 IPv6 对应实现：GFW/自定义黑名单代理，
       # 大陆地址直连，其余 IPv6 直连。
       ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_CUSTOM_NAME_V6" dst -j RETURN
-      ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_GFW_NAME_V6" dst -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
-      ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_BLACKLIST_NAME_V6" dst -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
+      ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_BLACKLIST_NAME_V6" dst -j TPROXY --on-port "$MB_TPROXY_PORT_V6" --tproxy-mark "$MB_FWMARK"
+      ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_SSID_NAME_V6" dst -j RETURN
+      ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_GFW_NAME_V6" dst -j TPROXY --on-port "$MB_TPROXY_PORT_V6" --tproxy-mark "$MB_FWMARK"
       if [ "$MB_ENABLE_UDP" = "1" ]; then
           ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p udp -m set --match-set "$MB_IPSET_CUSTOM_NAME_V6" dst -j RETURN
-          ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p udp -m set --match-set "$MB_IPSET_GFW_NAME_V6" dst -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
-          ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p udp -m set --match-set "$MB_IPSET_BLACKLIST_NAME_V6" dst -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
+          ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p udp -m set --match-set "$MB_IPSET_BLACKLIST_NAME_V6" dst -j TPROXY --on-port "$MB_TPROXY_PORT_V6" --tproxy-mark "$MB_FWMARK"
+          ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p udp -m set --match-set "$MB_IPSET_SSID_NAME_V6" dst -j RETURN
+          ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p udp -m set --match-set "$MB_IPSET_GFW_NAME_V6" dst -j TPROXY --on-port "$MB_TPROXY_PORT_V6" --tproxy-mark "$MB_FWMARK"
       fi
 
       ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_NAME_V6" dst -j RETURN
@@ -1386,11 +1467,13 @@ setup_lan_tproxy_ipv6()
     if [ "$runtime_mode" = "rule" ]; then
       # 2. 自定义域名直连集合已在前面 RETURN；普通 IPv6 黑名单仍强制走代理
       ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_CUSTOM_NAME_V6" dst -j RETURN
-      ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_BLACKLIST_NAME_V6" dst -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
+      ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_BLACKLIST_NAME_V6" dst -j TPROXY --on-port "$MB_TPROXY_PORT_V6" --tproxy-mark "$MB_FWMARK"
+      ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_SSID_NAME_V6" dst -j RETURN
       # UDP 支持
       if [ "$MB_ENABLE_UDP" = "1" ]; then
           ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p udp -m set --match-set "$MB_IPSET_CUSTOM_NAME_V6" dst -j RETURN
-          ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p udp -m set --match-set "$MB_IPSET_BLACKLIST_NAME_V6" dst -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
+          ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p udp -m set --match-set "$MB_IPSET_BLACKLIST_NAME_V6" dst -j TPROXY --on-port "$MB_TPROXY_PORT_V6" --tproxy-mark "$MB_FWMARK"
+          ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p udp -m set --match-set "$MB_IPSET_SSID_NAME_V6" dst -j RETURN
       fi
 
       # 2. 匹配 IPSET 大陆 IPv6 白名单网段直接直连放行
@@ -1417,10 +1500,10 @@ setup_lan_tproxy_ipv6()
     fi
 
     # 4. 剩余 TCP 流量全部送入 TPROXY 本地端口
-    ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p tcp -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
+    ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p tcp -j TPROXY --on-port "$MB_TPROXY_PORT_V6" --tproxy-mark "$MB_FWMARK"
     # UDP 支持
     if [ "$MB_ENABLE_UDP" = "1" ]; then
-        ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p udp -j TPROXY --on-port "$MB_TPROXY_PORT" --tproxy-mark "$MB_FWMARK"
+        ip6tables -t mangle -A "$MB_PROXY_CHAIN_V6" -p udp -j TPROXY --on-port "$MB_TPROXY_PORT_V6" --tproxy-mark "$MB_FWMARK"
     fi
 
     # 5. 主链去重清理与排除 TCP DNS 53
@@ -1493,6 +1576,8 @@ reset_iptables()
     # 使它可以在代理黑名单之前 RETURN，而不改变现有大陆 IP 集合语义。
     ipset destroy "$MB_IPSET_CUSTOM_NAME" 2>/dev/null
     ipset create "$MB_IPSET_CUSTOM_NAME" hash:net
+    ipset destroy "$MB_IPSET_SSID_NAME" 2>/dev/null
+    ipset create "$MB_IPSET_SSID_NAME" hash:net
 
     # 中国 IP 段
     if [ -f "$MB_CHN_IP4_FILE" ]; then
@@ -1508,6 +1593,18 @@ reset_iptables()
         print_success "✅ 已加载中国 IPv4 白名单。"
     else
         print_warning "⚠️ 未找到中国 IPv4 白名单文件：$MB_CHN_IP4_FILE"
+    fi
+
+    # SS-ID 官方国内 IPv4 路由表作为额外直连集合导入。
+    # 与现有中国网段共享白名单 IPSET；重复网段使用 -exist 安全忽略。
+    if [ -f "$MB_SSID_CHN_IP4_FILE" ]; then
+        dos2unix "$MB_SSID_CHN_IP4_FILE" 2>/dev/null
+        awk '
+            /^[[:space:]]*$/ { next }
+            /^[[:space:]]*#/ { next }
+            {print "add '"$MB_IPSET_NAME"' " $1 " -exist"}
+        ' "$MB_SSID_CHN_IP4_FILE" | ipset restore 2>/dev/null
+        print_success "✅ 已加载 SS-ID 国内 IPv4 白名单。"
     fi
 
     # 用户自定义白名单
@@ -1730,6 +1827,8 @@ reset_iptables_ipv6()
     # GFW IPv6 地址集合由 SmartDNS 按域名查询结果动态填充。
     ipset destroy "$MB_IPSET_GFW_NAME_V6" 2>/dev/null
     ipset create "$MB_IPSET_GFW_NAME_V6" hash:net family inet6
+    ipset destroy "$MB_IPSET_SSID_NAME_V6" 2>/dev/null
+    ipset create "$MB_IPSET_SSID_NAME_V6" hash:net family inet6
 
     # ----------------------------------------------------------
     # 3. 重置 IPv6 策略路由
@@ -1810,6 +1909,7 @@ clear_iptables()
 
     ipset destroy "$MB_IPSET_NAME" 2>/dev/null
     ipset destroy "$MB_IPSET_CUSTOM_NAME" 2>/dev/null
+    ipset destroy "$MB_IPSET_SSID_NAME" 2>/dev/null
     ipset destroy "$MB_IPSET_BLACKLIST_NAME" 2>/dev/null
     ipset destroy "$MB_IPSET_GFW_NAME" 2>/dev/null
     ipset destroy "$MB_MAC_BLACKLIST_NAME" 2>/dev/null
@@ -1886,6 +1986,7 @@ clear_iptables_ipv6()
     ipset destroy "$MB_IPSET_CUSTOM_NAME_V6" 2>/dev/null
     ipset destroy "$MB_IPSET_BLACKLIST_NAME_V6" 2>/dev/null
     ipset destroy "$MB_IPSET_GFW_NAME_V6" 2>/dev/null
+    ipset destroy "$MB_IPSET_SSID_NAME_V6" 2>/dev/null
 
 }
 
@@ -2015,8 +2116,8 @@ setup_oneself_redirect_ipv6()
 
     if [ "$runtime_mode" = "gfw" ]; then
       ip6tables -t nat -A "$MB_ONESELF_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_CUSTOM_NAME_V6" dst -j RETURN
-      ip6tables -t nat -A "$MB_ONESELF_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_GFW_NAME_V6" dst -j REDIRECT --to-ports "$MB_REDIRECT_PORT"
-      ip6tables -t nat -A "$MB_ONESELF_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_BLACKLIST_NAME_V6" dst -j REDIRECT --to-ports "$MB_REDIRECT_PORT"
+      ip6tables -t nat -A "$MB_ONESELF_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_GFW_NAME_V6" dst -j REDIRECT --to-ports "$MB_REDIRECT_PORT_V6"
+      ip6tables -t nat -A "$MB_ONESELF_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_BLACKLIST_NAME_V6" dst -j REDIRECT --to-ports "$MB_REDIRECT_PORT_V6"
       ip6tables -t nat -A "$MB_ONESELF_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_NAME_V6" dst -j RETURN
       ip6tables -t nat -A "$MB_ONESELF_CHAIN_V6" -p tcp --dport 53 -j RETURN
       ip6tables -t nat -A "$MB_ONESELF_CHAIN_V6" -j RETURN
@@ -2029,7 +2130,7 @@ setup_oneself_redirect_ipv6()
     if [ "$runtime_mode" = "rule" ]; then
       # 自定义域名直连集合已在前面 RETURN；普通黑名单 IPv6 IP 强制走代理
       ip6tables -t nat -A "$MB_ONESELF_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_CUSTOM_NAME_V6" dst -j RETURN
-      ip6tables -t nat -A "$MB_ONESELF_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_BLACKLIST_NAME_V6" dst -j REDIRECT --to-ports "$MB_REDIRECT_PORT"
+      ip6tables -t nat -A "$MB_ONESELF_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_BLACKLIST_NAME_V6" dst -j REDIRECT --to-ports "$MB_REDIRECT_PORT_V6"
 
       # 放行大陆 IPv6 IP 直连流量
       ip6tables -t nat -A "$MB_ONESELF_CHAIN_V6" -p tcp -m set --match-set "$MB_IPSET_NAME_V6" dst -j RETURN
@@ -2043,7 +2144,7 @@ setup_oneself_redirect_ipv6()
     # ----------------------------------------------------------
     # 2. 剩余 TCP 流量 REDIRECT 到 sing-box
     # ----------------------------------------------------------
-    ip6tables -t nat -A "$MB_ONESELF_CHAIN_V6" -p tcp -j REDIRECT --to-ports "$MB_REDIRECT_PORT"
+    ip6tables -t nat -A "$MB_ONESELF_CHAIN_V6" -p tcp -j REDIRECT --to-ports "$MB_REDIRECT_PORT_V6"
 
     # ----------------------------------------------------------
     # 3. OUTPUT 主链挂载

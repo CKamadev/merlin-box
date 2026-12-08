@@ -137,7 +137,17 @@ func pingNodeLatency(ctx context.Context, tag string) (respModel.PingNodeRespons
 		return result, fmt.Errorf("%s", result.Error)
 	}
 
-	target := net.JoinHostPort(server, strconv.Itoa(node.ServerPort))
+	// The router's resolver can return an unusable AAAA record before a valid
+	// A record.  Desktop Clash clients generally race both families, while a
+	// single DialContext may spend the whole timeout on IPv6.  Resolve the
+	// node host once and prefer IPv4 for this TCP reachability check so the UI
+	// measures the same path the MTK fallback can actually use.
+	dialHost, err := preferredPingIP(ctx, server)
+	if err != nil {
+		result.Error = "节点地址解析失败: " + err.Error()
+		return result, err
+	}
+	target := net.JoinHostPort(dialHost, strconv.Itoa(node.ServerPort))
 	started := time.Now()
 	dialer := net.Dialer{Timeout: nodePingTimeout}
 	conn, err := dialer.DialContext(ctx, "tcp", target)
@@ -154,6 +164,35 @@ func pingNodeLatency(ctx context.Context, tag string) (respModel.PingNodeRespons
 	result.Latency = latency
 	result.Success = true
 	return result, nil
+}
+
+func preferredPingIP(ctx context.Context, host string) (string, error) {
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.String(), nil
+	}
+
+	lookupCtx, cancel := context.WithTimeout(ctx, nodePingTimeout)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIP(lookupCtx, "ip", host)
+	if err != nil {
+		return "", err
+	}
+	var firstIPv6 string
+	for _, ip := range ips {
+		if ip == nil {
+			continue
+		}
+		if ip4 := ip.To4(); ip4 != nil {
+			return ip4.String(), nil
+		}
+		if firstIPv6 == "" {
+			firstIPv6 = ip.String()
+		}
+	}
+	if firstIPv6 != "" {
+		return firstIPv6, nil
+	}
+	return "", fmt.Errorf("未找到可用地址")
 }
 
 func normalizePingHost(raw string) (string, error) {

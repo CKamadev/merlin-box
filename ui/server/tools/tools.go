@@ -35,6 +35,15 @@ var toolRegistry = map[string]toolFunc{}
 
 // init 注册工具函数到工具注册表
 func init() {
+	// Upgrade-only migration: preserve nodes/rules while replacing legacy
+	// IPv6-wildcard-only inbounds with explicit IPv4 and IPv6 listeners.
+	toolRegistry["migrate_inbounds"] = func(args []string) error {
+		if len(args) > 0 {
+			return fmt.Errorf("tool migrate_inbounds does not accept arguments")
+		}
+		return MigrateRuntimeConfigInbounds()
+	}
+
 	// 将订阅链接转换为sinbbox的配置
 	toolRegistry["sub2box"] = func(args []string) error {
 		if len(args) == 0 {

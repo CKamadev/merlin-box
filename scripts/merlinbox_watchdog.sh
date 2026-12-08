@@ -12,11 +12,14 @@ LOG_HELPER="${ROOT_DIR}/sh/log.sh"
 if [ -r "$LOG_HELPER" ]; then
     . "$LOG_HELPER"
 fi
-if ! command -v mb_rotate_log_file >/dev/null 2>&1; then
+if ! type mb_rotate_log_file >/dev/null 2>&1; then
     # Keep compatibility with an older installation directory during an
     # upgrade. The helper is included in every new package, so this is only a
     # safe no-op fallback while files are being replaced.
     mb_rotate_log_file() { return 0; }
+fi
+if ! type mb_trim_log_file >/dev/null 2>&1; then
+    mb_trim_log_file() { return 0; }
 fi
 STATE_DIR="${MB_DNSMASQ_STATE_DIR:-/jffs/merlin-box-state}"
 ENABLED_FILE="${MB_WATCHDOG_ENABLED_FILE:-${STATE_DIR}/watchdog.enabled}"
@@ -31,6 +34,9 @@ WEBUI_PID_FILE="${MB_WEBUI_PID_FILE:-/tmp/merlin-box-webui.pid}"
 SOCKS_PORT=65101
 TPROXY_PORT=65102
 REDIRECT_PORT=65103
+SOCKS_PORT_V6=65111
+TPROXY_PORT_V6=65112
+REDIRECT_PORT_V6=65113
 WEBUI_PORT=17808
 CHECK_INTERVAL="${MB_WATCHDOG_INTERVAL:-30}"
 WATCHDOG_MAX_RESTARTS="${MB_WATCHDOG_MAX_RESTARTS:-3}"
@@ -46,6 +52,11 @@ WATCHDOG_OPERATION_LOG_MAX_BYTES="${MB_WATCHDOG_OPERATION_LOG_MAX_BYTES:-131072}
 MEMORY_SAMPLE_INTERVAL="${MB_MEMORY_SAMPLE_INTERVAL:-300}"
 MEMORY_LOG_FILE="${MB_MEMORY_LOG_FILE:-/tmp/merlin-box-memory.log}"
 MEMORY_LOG_MAX_BYTES="${MB_MEMORY_LOG_MAX_BYTES:-131072}"
+MEMORY_WARN_AVAILABLE_KB="${MB_MEMORY_WARN_AVAILABLE_KB:-65536}"
+MEMORY_CRITICAL_AVAILABLE_KB="${MB_MEMORY_CRITICAL_AVAILABLE_KB:-32768}"
+SINGBOX_LOG_FILE="${MB_SINGBOX_LOG_FILE:-${ROOT_DIR}/logs/sing-box.log}"
+SINGBOX_CONFIG_LOG_FILE="${MB_SINGBOX_CONFIG_LOG_FILE:-${ROOT_DIR}/logs/singbox-bin.log}"
+SINGBOX_LOG_MAX_BYTES="${MB_SINGBOX_LOG_MAX_BYTES:-65536}"
 PROC_ROOT="${MB_PROC_ROOT:-/proc}"
 MEMORY_LAST_SAMPLE=0
 
@@ -74,6 +85,9 @@ WATCHDOG_LOG_MAX_BYTES="$(positive_or_default "$WATCHDOG_LOG_MAX_BYTES" 65536)"
 WATCHDOG_OPERATION_LOG_MAX_BYTES="$(positive_or_default "$WATCHDOG_OPERATION_LOG_MAX_BYTES" 131072)"
 MEMORY_SAMPLE_INTERVAL="$(positive_or_default "$MEMORY_SAMPLE_INTERVAL" 300)"
 MEMORY_LOG_MAX_BYTES="$(positive_or_default "$MEMORY_LOG_MAX_BYTES" 131072)"
+MEMORY_WARN_AVAILABLE_KB="$(positive_or_default "$MEMORY_WARN_AVAILABLE_KB" 65536)"
+MEMORY_CRITICAL_AVAILABLE_KB="$(positive_or_default "$MEMORY_CRITICAL_AVAILABLE_KB" 32768)"
+SINGBOX_LOG_MAX_BYTES="$(positive_or_default "$SINGBOX_LOG_MAX_BYTES" 65536)"
 # 采样过于频繁会增加 awk/date 唤醒次数，也会让日志失去低频诊断意义。
 if [ "$MEMORY_SAMPLE_INTERVAL" -lt 60 ] 2>/dev/null; then
     MEMORY_SAMPLE_INTERVAL=60
@@ -81,12 +95,16 @@ fi
 if [ "$WATCHDOG_MAX_BACKOFF" -lt "$WATCHDOG_INITIAL_BACKOFF" ] 2>/dev/null; then
     WATCHDOG_MAX_BACKOFF="$WATCHDOG_INITIAL_BACKOFF"
 fi
+if [ "$MEMORY_CRITICAL_AVAILABLE_KB" -ge "$MEMORY_WARN_AVAILABLE_KB" ] 2>/dev/null; then
+    MEMORY_CRITICAL_AVAILABLE_KB=32768
+    MEMORY_WARN_AVAILABLE_KB=65536
+fi
 
 log_msg() {
     mkdir -p "$(dirname "$WATCHDOG_LOG_FILE")" 2>/dev/null
     mb_rotate_log_file "$WATCHDOG_LOG_FILE" "$WATCHDOG_LOG_MAX_BYTES" >/dev/null 2>&1 || true
     printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$WATCHDOG_LOG_FILE"
-    if command -v logger >/dev/null 2>&1; then
+    if type logger >/dev/null 2>&1; then
         logger -t merlin-box-watchdog "$*"
     fi
 
@@ -341,7 +359,7 @@ memory_sample_now() {
 
 sample_memory() {
     local force="${1:-0}" now sample_time elapsed
-    local mem_total mem_free mem_available buffers cached swap_total swap_free oom_kill
+    local mem_total mem_free mem_available buffers cached shmem slab sreclaimable sunreclaim swap_total swap_free oom_kill pressure
     local singbox_rss singbox_vm singbox_threads smartdns_rss smartdns_vm smartdns_threads
     local webui_rss webui_vm webui_threads
 
@@ -362,9 +380,26 @@ sample_memory() {
     [ "$mem_available" = "na" ] && mem_available="$mem_free"
     buffers="$(proc_value "${PROC_ROOT}/meminfo" Buffers)"
     cached="$(proc_value "${PROC_ROOT}/meminfo" Cached)"
+    shmem="$(proc_value "${PROC_ROOT}/meminfo" Shmem)"
+    slab="$(proc_value "${PROC_ROOT}/meminfo" Slab)"
+    sreclaimable="$(proc_value "${PROC_ROOT}/meminfo" SReclaimable)"
+    sunreclaim="$(proc_value "${PROC_ROOT}/meminfo" SUnreclaim)"
     swap_total="$(proc_value "${PROC_ROOT}/meminfo" SwapTotal)"
     swap_free="$(proc_value "${PROC_ROOT}/meminfo" SwapFree)"
     oom_kill="$(proc_value "${PROC_ROOT}/vmstat" oom_kill)"
+    pressure="na"
+    case "$mem_available" in
+        ''|na) ;;
+        *)
+            if [ "$mem_available" -lt "$MEMORY_CRITICAL_AVAILABLE_KB" ] 2>/dev/null; then
+                pressure="critical"
+            elif [ "$mem_available" -lt "$MEMORY_WARN_AVAILABLE_KB" ] 2>/dev/null; then
+                pressure="warn"
+            else
+                pressure="normal"
+            fi
+            ;;
+    esac
     singbox_rss="$(process_status_value "$SINGBOX_PID_FILE" VmRSS)"
     singbox_vm="$(process_status_value "$SINGBOX_PID_FILE" VmSize)"
     singbox_threads="$(process_status_value "$SINGBOX_PID_FILE" Threads)"
@@ -377,11 +412,21 @@ sample_memory() {
 
     mkdir -p "$(dirname "$MEMORY_LOG_FILE")" 2>/dev/null || return 1
     mb_rotate_log_file "$MEMORY_LOG_FILE" "$MEMORY_LOG_MAX_BYTES" >/dev/null 2>&1 || true
-    printf 'ts=%s epoch=%s mem_total_kb=%s mem_free_kb=%s mem_available_kb=%s buffers_kb=%s cached_kb=%s swap_total_kb=%s swap_free_kb=%s oom_kill=%s rss_singbox_kb=%s vmsize_singbox_kb=%s threads_singbox=%s rss_smartdns_kb=%s vmsize_smartdns_kb=%s threads_smartdns=%s rss_webui_kb=%s vmsize_webui_kb=%s threads_webui=%s\n' \
-        "$sample_time" "$now" "$mem_total" "$mem_free" "$mem_available" "$buffers" "$cached" "$swap_total" "$swap_free" "$oom_kill" \
+    printf 'ts=%s epoch=%s mem_total_kb=%s mem_free_kb=%s mem_available_kb=%s buffers_kb=%s cached_kb=%s shmem_kb=%s slab_kb=%s sreclaimable_kb=%s sunreclaim_kb=%s swap_total_kb=%s swap_free_kb=%s oom_kill=%s mem_pressure=%s rss_singbox_kb=%s vmsize_singbox_kb=%s threads_singbox=%s rss_smartdns_kb=%s vmsize_smartdns_kb=%s threads_smartdns=%s rss_webui_kb=%s vmsize_webui_kb=%s threads_webui=%s\n' \
+        "$sample_time" "$now" "$mem_total" "$mem_free" "$mem_available" "$buffers" "$cached" "$shmem" "$slab" "$sreclaimable" "$sunreclaim" "$swap_total" "$swap_free" "$oom_kill" "$pressure" \
         "$singbox_rss" "$singbox_vm" "$singbox_threads" "$smartdns_rss" "$smartdns_vm" "$smartdns_threads" "$webui_rss" "$webui_vm" "$webui_threads" \
         >> "$MEMORY_LOG_FILE" 2>/dev/null || return 1
     mb_rotate_log_file "$MEMORY_LOG_FILE" "$MEMORY_LOG_MAX_BYTES" >/dev/null 2>&1 || true
+    # sing-box keeps both stderr and configured error output open while it is
+    # running.  Trim in place so the daemon does not continue writing to an
+    # unlinked inode after a rename-based rotation.
+    mb_trim_log_file "$SINGBOX_LOG_FILE" "$SINGBOX_LOG_MAX_BYTES" >/dev/null 2>&1 || true
+    mb_trim_log_file "$SINGBOX_CONFIG_LOG_FILE" "$SINGBOX_LOG_MAX_BYTES" >/dev/null 2>&1 || true
+    if [ "$pressure" = "critical" ]; then
+        log_msg "内存压力达到 critical：MemAvailable=${mem_available}KiB（阈值 ${MEMORY_CRITICAL_AVAILABLE_KB}KiB），不会自动重启 sing-box；请检查 /tmp/merlin-box-memory.log 与系统 OOM 日志。"
+    elif [ "$pressure" = "warn" ]; then
+        log_msg "内存压力达到 warn：MemAvailable=${mem_available}KiB（阈值 ${MEMORY_WARN_AVAILABLE_KB}KiB）。"
+    fi
     return 0
 }
 
@@ -447,7 +492,7 @@ start_with_saved_options() {
         ''|*[!0-1\ ]*) options="1 1 0 0" ;;
     esac
 
-    log_msg "检测到代理核心不完整，开始自恢复（端口 socks=${SOCKS_PORT}, tproxy=${TPROXY_PORT}, redirect=${REDIRECT_PORT}）"
+    log_msg "检测到代理核心不完整，开始自恢复（IPv4 端口 socks=${SOCKS_PORT}, tproxy=${TPROXY_PORT}, redirect=${REDIRECT_PORT}；IPv6 端口 socks=${SOCKS_PORT_V6}, tproxy=${TPROXY_PORT_V6}, redirect=${REDIRECT_PORT_V6}）"
     # 只允许四个由 merlin-box.sh 自己写入的 0/1 参数，避免状态文件被
     # 意外改写后变成任意命令参数。
     start_log_file="/tmp/merlinbox-start.log"

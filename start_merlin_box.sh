@@ -53,11 +53,11 @@ readonly P2="${3:-connected}"
 # 日志记录函数
 #######################################
 log_msg() {
-    if command -v mb_rotate_log_file >/dev/null 2>&1; then
+    if type mb_rotate_log_file >/dev/null 2>&1; then
         mb_rotate_log_file "$LOGFILE" "$BOOT_LOG_MAX_BYTES" >/dev/null 2>&1 || true
     fi
     printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOGFILE"
-    if command -v mb_rotate_log_file >/dev/null 2>&1; then
+    if type mb_rotate_log_file >/dev/null 2>&1; then
         mb_rotate_log_file "$LOGFILE" "$BOOT_LOG_MAX_BYTES" >/dev/null 2>&1 || true
     fi
     logger -t "merlin-box-boot" "$1"
@@ -158,7 +158,7 @@ if { [ "$FROM" = "wan_event" ] && [ "$P1" = "0" ] && [ "$P2" = "connected" ]; } 
         log_msg "已进入目录: $MD_ROOT_DIR，开始执行 ./merlin-box.sh restart"
         MB_WATCHDOG_PRESERVE_STATE=1 ./merlin-box.sh restart >> "$LOGFILE" 2>&1
         EXIT_CODE=$?
-        if command -v mb_rotate_log_file >/dev/null 2>&1; then
+        if type mb_rotate_log_file >/dev/null 2>&1; then
             mb_rotate_log_file "$LOGFILE" "$BOOT_LOG_MAX_BYTES" >/dev/null 2>&1 || true
         fi
         log_msg "merlin-box 重启命令执行完毕 (退出码: $EXIT_CODE)"
@@ -168,7 +168,7 @@ if { [ "$FROM" = "wan_event" ] && [ "$P1" = "0" ] && [ "$P2" = "connected" ]; } 
             log_msg "检测到 bin 目录下存在 merlin-box 文件，准备启动 WEBUI 服务..."
             ./merlin-box.sh server >> "$LOGFILE" 2>&1
             EXIT_CODE=$?
-            if command -v mb_rotate_log_file >/dev/null 2>&1; then
+        if type mb_rotate_log_file >/dev/null 2>&1; then
                 mb_rotate_log_file "$LOGFILE" "$BOOT_LOG_MAX_BYTES" >/dev/null 2>&1 || true
             fi
             log_msg "WEBUI 服务启动命令执行完毕 (退出码: $EXIT_CODE)"

@@ -71,7 +71,7 @@ type DomainControlInfo struct {
 	// Blacklist 域名黑名单列表, 一行一个
 	Blacklist string `json:"blacklist"`
 	// Whitelist 用户自定义域名直连白名单, 一行一个。
-	// 与 res/site-whitelist.txt 中的自动更新列表分开保存，避免更新规则时被覆盖。
+	// 自定义直连白名单独立保存，不受核心规则更新影响。
 	Whitelist string `json:"whitelist"`
 }
 

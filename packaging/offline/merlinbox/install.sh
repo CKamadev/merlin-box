@@ -3,7 +3,7 @@
 # merlin-box MTK offline installer for ASUSWRT/KoolCenter Software Center.
 
 MODULE="merlinbox"
-VERSION="1.1.9"
+VERSION="1.1.16"
 DEST="/jffs/merlin-box"
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" 2>/dev/null && pwd)
 PRESERVED_DB="/tmp/merlinbox-db.$$"
@@ -118,6 +118,15 @@ if [ -d "$PRESERVED_RES" ]; then
     mkdir -p "$DEST/res" || fail_install "无法恢复规则目录"
     cp -Rf "$PRESERVED_RES/." "$DEST/res/" || fail_install "无法恢复现有规则"
 fi
+
+# SS-ID 的国内规则是随包转换并校验的内置快照，升级时用新包中的版本更新；
+# 用户自定义规则仍保存在其他独立文件中，不受影响。
+for bundled_rule in ssid-cn-domain.srs ssid-cn-ip4.txt; do
+    if [ -f "$SCRIPT_DIR/res/$bundled_rule" ]; then
+        cp -f "$SCRIPT_DIR/res/$bundled_rule" "$DEST/res/$bundled_rule" ||
+            fail_install "更新 SS-ID 规则 $bundled_rule 失败"
+    fi
+done
 
 # 1.1.5 端口迁移：保留用户节点/路由规则的同时，把旧版本生成的
 # sing-box 入站和 SmartDNS 本机 SOCKS 上游切换到新端口。节点自身的

@@ -273,7 +273,7 @@ func refreshSubscription(id string, apply, restart bool) (resp.SubscriptionRefre
 // resetting it.
 func stableNodeID(sourceID string, outbound map[string]any) string {
 	clone := cloneMap(outbound)
-	for _, key := range []string{"tag", "name", "source_id", "source_name", "node_id", "enabled", "is_default", "last_error", "latency", "domain_resolver"} {
+	for _, key := range []string{"tag", "name", "source_id", "source_name", "node_id", "enabled", "is_default", "last_error", "latency", "domain_resolver", "subscription_stale", "subscription_stale_reason"} {
 		delete(clone, key)
 	}
 	data, _ := json.Marshal(clone)

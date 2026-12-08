@@ -207,6 +207,14 @@ func DeleteSubscription(id string) error {
 
 // ReplaceSubscriptionNodes 用一次原子数据库写入替换订阅产生的节点。
 // nodes 必须已包含 source_id、enabled 等 UI 元数据。
+//
+// 订阅提供商经常会在刷新时更换服务器、端口或 UUID，但保留稳定的显示
+// 名称。node_id 是基于连接参数生成的，因此不能单独用来判断“还是同一
+// 个用户选择的节点”。替换时先按 node_id 精确匹配，再按同一来源下的
+// name/tag 匹配，确保更新后的节点可以继续继承 enabled/is_default 状态。
+// 如果原默认节点在新列表中完全消失，则保留一份标记为
+// subscription_stale 的旧节点作为默认节点，避免刷新后或下一次重启时
+// 静默切换到新列表第一条节点；用户可以手动选择新节点完成切换。
 func ReplaceSubscriptionNodes(id string, nodes []json.RawMessage) (added, removed int, err error) {
 	writeMu.Lock()
 	defer writeMu.Unlock()
@@ -214,32 +222,102 @@ func ReplaceSubscriptionNodes(id string, nodes []json.RawMessage) (added, remove
 	if err != nil {
 		return 0, 0, err
 	}
-	oldDefaultRemoved := false
 	type nodePreference struct {
-		enabled    *bool
-		isDefault  bool
+		nodeID    string
+		tag       string
+		name      string
+		enabled   *bool
+		isDefault bool
+		raw       json.RawMessage
+		matched   bool
 	}
-	preferences := make(map[string]nodePreference)
+	preferences := make([]nodePreference, 0, len(nodes))
 	filtered := make([]json.RawMessage, 0, len(file.Nodes)+len(nodes))
+	oldDefaultIndex := -1
 	for _, raw := range file.Nodes {
 		var meta struct {
 			SourceID  string `json:"source_id"`
 			NodeID    string `json:"node_id"`
 			Tag       string `json:"tag"`
+			Name      string `json:"name"`
 			Enabled   *bool  `json:"enabled"`
 			IsDefault bool   `json:"is_default"`
 		}
 		if json.Unmarshal(raw, &meta) == nil && meta.SourceID == id {
-			key := meta.NodeID
-			if key == "" {
-				key = "tag:" + meta.Tag
+			preferences = append(preferences, nodePreference{
+				nodeID:    strings.TrimSpace(meta.NodeID),
+				tag:       strings.TrimSpace(meta.Tag),
+				name:      normalizeNodeName(meta.Name),
+				enabled:   meta.Enabled,
+				isDefault: meta.IsDefault,
+				raw:       append(json.RawMessage(nil), raw...),
+			})
+			if meta.IsDefault && oldDefaultIndex < 0 {
+				oldDefaultIndex = len(preferences) - 1
 			}
-			preferences[key] = nodePreference{enabled: meta.Enabled, isDefault: meta.IsDefault}
 			removed++
-			oldDefaultRemoved = oldDefaultRemoved || meta.IsDefault
 			continue
 		}
 		filtered = append(filtered, raw)
+	}
+	findPreference := func(node map[string]any) int {
+		nodeID, _ := node["node_id"].(string)
+		nodeID = strings.TrimSpace(nodeID)
+		tag, _ := node["tag"].(string)
+		tag = strings.TrimSpace(tag)
+		name, _ := node["name"].(string)
+		name = normalizeNodeName(name)
+		// When duplicate display names exist, let the previous default node win
+		// before matching non-default nodes. This keeps the user's active choice
+		// stable even if the provider reorders the subscription.
+		find := func(match func(nodePreference) bool) int {
+			for pass := 0; pass < 2; pass++ {
+				for i := range preferences {
+					preference := &preferences[i]
+					if preference.matched || (pass == 0 && !preference.isDefault) || (pass == 1 && preference.isDefault) {
+						continue
+					}
+					if match(*preference) {
+						return i
+					}
+				}
+			}
+			return -1
+		}
+
+		// 连接参数未变化时优先使用稳定 node_id。
+		if nodeID != "" {
+			if index := find(func(preference nodePreference) bool {
+				return preference.nodeID == nodeID
+			}); index >= 0 {
+				return index
+			}
+		}
+		// 名称相同但 tag 被提供商重写时，tag 仍可作为同名节点的消歧条件。
+		if name != "" && tag != "" {
+			if index := find(func(preference nodePreference) bool {
+				return preference.name == name && preference.tag == tag
+			}); index >= 0 {
+				return index
+			}
+		}
+		// 用户可见名称是刷新后继续识别当前节点的主要依据。
+		if name != "" {
+			if index := find(func(preference nodePreference) bool {
+				return preference.name == name
+			}); index >= 0 {
+				return index
+			}
+		}
+		// 兼容历史节点没有 name 元数据的数据库。
+		if tag != "" {
+			if index := find(func(preference nodePreference) bool {
+				return preference.tag == tag
+			}); index >= 0 {
+				return index
+			}
+		}
+		return -1
 	}
 	for i, raw := range nodes {
 		var node map[string]any
@@ -247,24 +325,37 @@ func ReplaceSubscriptionNodes(id string, nodes []json.RawMessage) (added, remove
 			filtered = append(filtered, raw)
 			continue
 		}
-		key, _ := node["node_id"].(string)
-		if key == "" {
-			if tag, _ := node["tag"].(string); tag != "" {
-				key = "tag:" + tag
-			}
-		}
-		if preference, ok := preferences[key]; ok {
+		if preferenceIndex := findPreference(node); preferenceIndex >= 0 {
+			preference := &preferences[preferenceIndex]
+			preference.matched = true
 			if preference.enabled != nil {
 				node["enabled"] = *preference.enabled
 			}
 			if preference.isDefault {
 				node["is_default"] = true
 			}
+			delete(node, "subscription_stale")
+			delete(node, "subscription_stale_reason")
 		}
 		nodes[i], _ = json.Marshal(node)
 		filtered = append(filtered, nodes[i])
 	}
 	added = len(nodes)
+	// 原默认节点不再出现在订阅中时，保留它作为当前节点。这样即使
+	// AutoRestart 开启，刷新后重启也不会静默切换到第一条新节点。
+	if oldDefaultIndex >= 0 && !preferences[oldDefaultIndex].matched {
+		var stale map[string]any
+		if json.Unmarshal(preferences[oldDefaultIndex].raw, &stale) == nil {
+			stale["is_default"] = true
+			stale["enabled"] = true
+			stale["subscription_stale"] = true
+			stale["subscription_stale_reason"] = "not_found_in_subscription"
+			stale["last_error"] = "订阅刷新后未找到同名节点，已保留当前节点；请选择新节点后再切换"
+			if staleRaw, marshalErr := json.Marshal(stale); marshalErr == nil {
+				filtered = append(filtered, staleRaw)
+			}
+		}
+	}
 	hasDefault := false
 	for _, raw := range filtered {
 		var meta struct {
@@ -275,9 +366,9 @@ func ReplaceSubscriptionNodes(id string, nodes []json.RawMessage) (added, remove
 			break
 		}
 	}
-	if oldDefaultRemoved || !hasDefault {
-		// 新订阅成功后若旧默认节点被替换，或数据库没有默认节点，
-		// 让第一条新节点接替默认节点。
+	if oldDefaultIndex < 0 && !hasDefault {
+		// 历史数据库没有默认节点时仍保持旧版兼容行为；如果原来存在
+		// 默认节点但本次刷新找不到它，上面的 stale 节点会阻止自动切换。
 		for i := range filtered {
 			var meta map[string]any
 			if json.Unmarshal(filtered[i], &meta) != nil {
@@ -315,6 +406,12 @@ func ReplaceSubscriptionNodes(id string, nodes []json.RawMessage) (added, remove
 		return 0, 0, err
 	}
 	return added, removed, nil
+}
+
+// normalizeNodeName keeps matching tolerant of provider-added surrounding
+// whitespace without changing the user-visible node name stored in the node.
+func normalizeNodeName(name string) string {
+	return strings.TrimSpace(name)
 }
 
 // UpdateNodeRaw 更新节点原始 JSON，同时保留旧节点的默认状态（除非新数据明确指定）。

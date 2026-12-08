@@ -37,25 +37,22 @@ class RuleMaintenance extends React.Component {
         });
     }
 
-    #confirmUpdate(group) {
-        const isRules = group === "rules";
-        const title = isRules ? "更新规则" : "更新黑白名单";
-        const content = isRules
-			? "将检查并更新中国 IPv4、IPv6、域名规则和 GFW 域名列表，然后重建配置。<br><br><strong>本次不会启动或重启代理。</strong>如果代理正在运行，请回到主页确认后手动重启，新的规则才会完整加载。"
-            : "将检查并更新 fancyss 兼容的域名白名单和黑名单，然后重建配置。<br><br><strong>本次不会启动或重启代理。</strong>已有的自定义域名黑名单和屏蔽列表不会被覆盖。";
+    #confirmUpdate() {
+        const title = "更新规则";
+        const content = "将检查并更新中国 IPv4、IPv6、域名规则和 GFW 域名列表，然后重建配置。<br><br><strong>本次不会启动或重启代理。</strong>如果代理正在运行，请回到主页确认后手动重启，新的规则才会完整加载。";
         this.$helper.showAlertLayer({
             title,
             content,
             onCancel: () => this.$helper.warning("已取消更新。"),
-            onOk: () => this.#runUpdate(group)
+            onOk: () => this.#runUpdate()
         });
     }
 
-    #runUpdate(group) {
+    #runUpdate() {
         if (this.state.updating) return false;
-        this.setState({updating: group, error: "", lastUpdate: null});
+        this.setState({updating: "rules", error: "", lastUpdate: null});
         this.$http.sendPost({
-            url: group === "rules" ? this.$config.apis.comm_updateRules : this.$config.apis.comm_updateRuleLists,
+            url: this.$config.apis.comm_updateRules,
             success: (data) => {
                 this.setState({
                     sources: Array.isArray(data && data.sources) ? data.sources : this.state.sources,
@@ -65,7 +62,7 @@ class RuleMaintenance extends React.Component {
                 if (data && data.warning) {
                     this.$helper.warning("规则文件已更新，但配置重建出现警告。请查看页面提示。");
                 } else {
-                    this.$helper.success(`${group === "rules" ? "规则" : "黑白名单"}更新完成，未启动或重启代理。`);
+                    this.$helper.success("规则更新完成，未启动或重启代理。");
                 }
             },
             fail: (data) => {
@@ -123,7 +120,6 @@ class RuleMaintenance extends React.Component {
 
     render() {
         const rules = this.#groupSources("rules");
-        const lists = this.#groupSources("lists");
         const updatedFiles = this.state.lastUpdate && Array.isArray(this.state.lastUpdate.updated_files)
             ? this.state.lastUpdate.updated_files.join("、")
             : "";
@@ -138,11 +134,8 @@ class RuleMaintenance extends React.Component {
                 </div>
                 <p className="feature-note rule-update-note">来源检查由路由器执行。只有所有来源可用且内容校验通过才会写入；更新会重建配置，但不会自动启动或重启代理。</p>
                 <div className="rule-maintenance-actions">
-                    <button type="button" className="node-action primary" disabled={!!this.state.updating || this.state.checking} onClick={() => this.#confirmUpdate("rules")}>
+                    <button type="button" className="node-action primary" disabled={!!this.state.updating || this.state.checking} onClick={() => this.#confirmUpdate()}>
                         {this.state.updating === "rules" ? "更新中…" : "更新规则"}
-                    </button>
-                    <button type="button" className="node-action primary" disabled={!!this.state.updating || this.state.checking} onClick={() => this.#confirmUpdate("lists")}>
-                        {this.state.updating === "lists" ? "更新中…" : "更新黑白名单"}
                     </button>
                     <button type="button" className="node-action" disabled={!!this.state.updating || this.state.checking} onClick={() => this.#checkSources()}>
                         检查来源
@@ -159,10 +152,6 @@ class RuleMaintenance extends React.Component {
                 <div className="rule-source-group">
                     <h4>核心规则</h4>
                     <div className="rule-source-list">{rules.length ? rules.map((source) => this.#renderSource(source)) : <div className="feature-empty">点击“检查来源”查看路由器实际可访问状态。</div>}</div>
-                </div>
-                <div className="rule-source-group">
-                    <h4>fancyss 兼容黑白名单</h4>
-                    <div className="rule-source-list">{lists.length ? lists.map((source) => this.#renderSource(source)) : <div className="feature-empty">尚未读取来源状态。</div>}</div>
                 </div>
             </div>
         </section>;

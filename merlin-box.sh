@@ -23,7 +23,7 @@ CUR_DIR=$(cd "$(dirname "$0")"; pwd)
 # 脚本名称
 SCRIPT_NAME="$(basename "$0")"
 # 脚本版本
-SCRIPT_VERSION="1.1.9"
+SCRIPT_VERSION="1.1.16"
 # PID
 PID_FILE="/tmp/merlin-box.pid"
 
@@ -42,6 +42,11 @@ readonly MB_SOCKS_PORT=65101
 readonly MB_TPROXY_PORT=65102
 # sing-box 监听的 REDIRECT 端口
 readonly MB_REDIRECT_PORT=65103
+# IPv6 入站使用独立端口，避免 MTK 固件 bindv6only=1 时 IPv4/IPv6
+# 通配符监听互相影响。
+readonly MB_SOCKS_PORT_V6=65111
+readonly MB_TPROXY_PORT_V6=65112
+readonly MB_REDIRECT_PORT_V6=65113
 # WebUI 管理页面端口
 readonly MB_WEBUI_PORT=17808
 # iptables 打标值与 ip rule 匹配值（一个32位无符号整数, 建议1到255）
@@ -68,12 +73,20 @@ readonly MB_WATCHDOG_LOG_FILE="/tmp/merlin-box-watchdog.log"
 readonly MB_WATCHDOG_ENABLED_FILE="${MB_DNSMASQ_STATE_DIR}/watchdog.enabled"
 readonly MB_START_OPTIONS_FILE="${MB_DNSMASQ_STATE_DIR}/start-options"
 readonly MB_WEBUI_PID_FILE="/tmp/merlin-box-webui.pid"
+# 轻量日志轮换 helper。它只使用 BusyBox 常见命令，供 sing-box 启动脚本
+# 在追加日志前裁剪旧内容，避免调试日志无限增长。
+if [ -r "$CUR_DIR/sh/log.sh" ]; then
+    . "$CUR_DIR/sh/log.sh"
+fi
 # IP分流/白名单相关变量(直连)
 readonly MB_IPSET_NAME="merlinkbox_chn"
 readonly MB_IPSET_NAME_V6="merlinkbox_chn_v6"
 # 用户自定义域名直连白名单解析出的地址集合（优先级高于代理黑名单）
 readonly MB_IPSET_CUSTOM_NAME="merlinkbox_custom_chn"
 readonly MB_IPSET_CUSTOM_NAME_V6="merlinkbox_custom_chn_v6"
+# SS-ID 国内域名解析出的地址集合，位于用户强制代理集合之后、GFW 集合之前。
+readonly MB_IPSET_SSID_NAME="merlinkbox_ssid_cn"
+readonly MB_IPSET_SSID_NAME_V6="merlinkbox_ssid_cn_v6"
 # IP分流/黑名单相关变量(强制代理)
 readonly MB_IPSET_BLACKLIST_NAME="merlinkbox_blacklist"
 readonly MB_IPSET_BLACKLIST_NAME_V6="merlinkbox_blacklist_v6"
@@ -88,6 +101,7 @@ readonly MB_ACCESS_DEFAULT_MODE_FILE="${CUR_DIR}/res/access-default-mode"
 readonly MB_ACCESS_RULE_FILE="${CUR_DIR}/res/access-rules.conf"
 readonly MB_RUNTIME_MODE_FILE="${CUR_DIR}/res/proxy-mode"
 readonly MB_CHN_IP4_FILE="${CUR_DIR}/res/chn-ip4.txt"
+readonly MB_SSID_CHN_IP4_FILE="${CUR_DIR}/res/ssid-cn-ip4.txt"
 readonly MB_IP4_WHITELIST_FILE="${CUR_DIR}/res/ip4-whitelist.txt" #这里面的东西不会被代理
 readonly MB_IP4_BLACKLIST_FILE="${CUR_DIR}/res/ip4-blacklist.txt" #这里面的东西会被强制代理
 readonly MB_CHN_IP6_FILE="${CUR_DIR}/res/chn-ip6.txt"
@@ -248,6 +262,9 @@ migrate_runtime_ports() {
       -e 's/"listen_port"[[:space:]]*:[[:space:]]*65001/"listen_port": 65101/g' \
       -e 's/"listen_port"[[:space:]]*:[[:space:]]*65002/"listen_port": 65102/g' \
       -e 's/"listen_port"[[:space:]]*:[[:space:]]*65003/"listen_port": 65103/g' \
+      -e 's/"listen_port"[[:space:]]*:[[:space:]]*65011/"listen_port": 65111/g' \
+      -e 's/"listen_port"[[:space:]]*:[[:space:]]*65012/"listen_port": 65112/g' \
+      -e 's/"listen_port"[[:space:]]*:[[:space:]]*65013/"listen_port": 65113/g' \
       "$CUR_DIR/conf/config.json"
   fi
   if [ -f "$CUR_DIR/conf/smartdns.conf" ]; then
@@ -359,6 +376,16 @@ start() {
 
   # 清理iptables规则
 	reset_iptables
+
+  # 升级时保留 config.json 是必要的（其中包含用户节点与规则），但旧
+  # 版本只有 IPv6 通配符入站；在 MTK 的 bindv6only=1 环境下，IPv4
+  # 客户端会看到本地 SOCKS/透明代理端口拒绝连接。由同一个生产二进制
+  # 只迁移 inbounds，保留其余配置，再启动核心。
+  if [ -x "$CUR_DIR/bin/merlin-box" ]; then
+    (cd "$CUR_DIR" && "$CUR_DIR/bin/merlin-box" tool migrate_inbounds) >/dev/null 2>&1 ||
+      print_warning "⚠️ 运行配置入站迁移失败，继续使用现有配置。"
+  fi
+
   # 启动 sing-box socks:${MB_SOCKS_PORT} tproxy:${MB_TPROXY_PORT} redirect:${MB_REDIRECT_PORT}
   if ! start_singbox; then
     print_error "❌ sing-box 启动失败，未继续接管 DNS。"

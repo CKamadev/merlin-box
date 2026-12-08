@@ -555,21 +555,39 @@ def build_singbox_config(outbounds: List[Dict[str, Any]]) -> Dict[str, Any]:
         "inbounds": [
             {
                 "type": "socks",
-                "tag": "socks-in",
-                "listen": "::",
+                "tag": "socks-in-v4",
+                "listen": "0.0.0.0",
                 "listen_port": 65101
             },
             {
                 "type": "tproxy",
-                "tag": "tproxy-in",
-                "listen": "::",
+                "tag": "tproxy-in-v4",
+                "listen": "0.0.0.0",
                 "listen_port": 65102
             },
             {
                 "type": "redirect",
-                "tag": "redirect-in",
-                "listen": "::",
+                "tag": "redirect-in-v4",
+                "listen": "0.0.0.0",
                 "listen_port": 65103
+            },
+            {
+                "type": "socks",
+                "tag": "socks-in-v6",
+                "listen": "::",
+                "listen_port": 65111
+            },
+            {
+                "type": "tproxy",
+                "tag": "tproxy-in-v6",
+                "listen": "::",
+                "listen_port": 65112
+            },
+            {
+                "type": "redirect",
+                "tag": "redirect-in-v6",
+                "listen": "::",
+                "listen_port": 65113
             }
         ],
         "outbounds": outbounds,

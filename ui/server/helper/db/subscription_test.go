@@ -82,21 +82,21 @@ func TestDomainControlPersistenceKeepsCustomWhitelistSeparate(t *testing.T) {
 		t.Fatalf("custom whitelist was not persisted in db: %#v", file.Domain)
 	}
 	if _, err := os.Stat(filepath.Join("res", "site-whitelist.txt")); !os.IsNotExist(err) {
-		t.Fatalf("automatic whitelist file should remain independent, stat err=%v", err)
+		t.Fatalf("retired fancyss whitelist file should not be generated, stat err=%v", err)
 	}
 }
 
-func TestReplaceSubscriptionNodesPromotesNewDefault(t *testing.T) {
+func TestReplaceSubscriptionNodesKeepsMissingDefault(t *testing.T) {
 	initTestDatabase(t)
 	profile, err := SaveSubscription(dbModel.SubscriptionProfile{Name: "test", URL: "https://example.com/sub"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := json.RawMessage(`{"type":"trojan","tag":"old","source_id":"` + profile.ID + `","enabled":true,"is_default":true}`)
+	first := json.RawMessage(`{"type":"trojan","tag":"old","name":"Pinned node","server":"old.example","server_port":443,"source_id":"` + profile.ID + `","enabled":true,"is_default":true}`)
 	if _, _, err := ReplaceSubscriptionNodes(profile.ID, []json.RawMessage{first}); err != nil {
 		t.Fatal(err)
 	}
-	second := json.RawMessage(`{"type":"trojan","tag":"new","source_id":"` + profile.ID + `","enabled":true}`)
+	second := json.RawMessage(`{"type":"trojan","tag":"new","name":"New node","server":"new.example","server_port":443,"source_id":"` + profile.ID + `","enabled":true}`)
 	if _, _, err := ReplaceSubscriptionNodes(profile.ID, []json.RawMessage{second}); err != nil {
 		t.Fatal(err)
 	}
@@ -107,9 +107,65 @@ func TestReplaceSubscriptionNodesPromotesNewDefault(t *testing.T) {
 	var node struct {
 		Tag       string `json:"tag"`
 		IsDefault bool   `json:"is_default"`
+		Stale     bool   `json:"subscription_stale"`
 	}
-	if len(file.Nodes) != 1 || json.Unmarshal(file.Nodes[0], &node) != nil || node.Tag != "new" || !node.IsDefault {
-		t.Fatalf("new subscription node was not promoted: %#v", file.Nodes)
+	if len(file.Nodes) != 2 {
+		t.Fatalf("missing default should be retained alongside refreshed nodes: %#v", file.Nodes)
+	}
+	var foundOld, foundNew bool
+	for _, raw := range file.Nodes {
+		node = struct {
+			Tag       string `json:"tag"`
+			IsDefault bool   `json:"is_default"`
+			Stale     bool   `json:"subscription_stale"`
+		}{}
+		if err := json.Unmarshal(raw, &node); err != nil {
+			t.Fatal(err)
+		}
+		switch node.Tag {
+		case "old":
+			foundOld = node.IsDefault && node.Stale
+		case "new":
+			foundNew = !node.IsDefault && !node.Stale
+		}
+	}
+	if !foundOld || !foundNew {
+		t.Fatalf("missing default retention was not applied: %#v", file.Nodes)
+	}
+}
+
+func TestReplaceSubscriptionNodesMatchesByNameAndUpdatesConnection(t *testing.T) {
+	initTestDatabase(t)
+	profile, err := SaveSubscription(dbModel.SubscriptionProfile{Name: "test", URL: "https://example.com/sub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := json.RawMessage(`{"type":"trojan","tag":"old-tag","name":"Tokyo 01","node_id":"old-node","server":"old.example","server_port":443,"source_id":"` + profile.ID + `","enabled":true,"is_default":true}`)
+	if _, _, err := ReplaceSubscriptionNodes(profile.ID, []json.RawMessage{old}); err != nil {
+		t.Fatal(err)
+	}
+	refreshed := json.RawMessage(`{"type":"trojan","tag":"new-tag","name":" Tokyo 01 ","node_id":"new-node","server":"new.example","server_port":8443,"source_id":"` + profile.ID + `","enabled":true}`)
+	if _, _, err := ReplaceSubscriptionNodes(profile.ID, []json.RawMessage{refreshed}); err != nil {
+		t.Fatal(err)
+	}
+	file, err := ReadFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var node struct {
+		Tag        string `json:"tag"`
+		Name       string `json:"name"`
+		NodeID     string `json:"node_id"`
+		Server     string `json:"server"`
+		ServerPort int    `json:"server_port"`
+		IsDefault  bool   `json:"is_default"`
+		Stale      bool   `json:"subscription_stale"`
+	}
+	if len(file.Nodes) != 1 || json.Unmarshal(file.Nodes[0], &node) != nil {
+		t.Fatalf("same-name refresh unexpectedly changed node count: %#v", file.Nodes)
+	}
+	if node.Tag != "new-tag" || node.Name != " Tokyo 01 " || node.NodeID != "new-node" || node.Server != "new.example" || node.ServerPort != 8443 || !node.IsDefault || node.Stale {
+		t.Fatalf("same-name node did not inherit current selection: %#v", node)
 	}
 }
 
